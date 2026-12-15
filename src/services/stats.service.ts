@@ -48,7 +48,8 @@ export class StatsService {
     await this.permissions.require(actor, Permission.ViewStats);
     const days = SUMMARY_DAYS[idx];
     const range = this.rangeOf(days, now);
-    return { range, days, data: await this.repo.overview(this.prisma, range, this.tz) };
+    const departmentId = actor.role === 'MANAGER' || actor.role === 'EXECUTOR' ? actor.departmentId : null;
+    return { range, days, data: await this.repo.overview(this.prisma, range, this.tz, departmentId) };
   }
 
   async daily(actor: User, idx: PeriodIndex, now = new Date()): Promise<Ranged<DayRow[]>> {

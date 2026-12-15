@@ -40,7 +40,6 @@ export function userTicketCard(t: TicketWithRelations): string {
     t.assignedExecutor ? `Исполнитель: ${t.assignedExecutor.displayName}` : 'Исполнитель: ещё не назначен',
     ...(t.dueAt ? [`Срок: ${formatDate(t.dueAt)}`] : []),
     ...(t.managerRating ? [`Оценка руководителя: ${t.managerRating}/5`] : []),
-    ...(t.qualityRating ? [`Ваша оценка: ${t.qualityRating}/5`] : []),
   ].join('\n');
 }
 
@@ -60,7 +59,6 @@ export function adminTicketCard(t: TicketWithRelations): string {
     t.assignedExecutor ? `Исполнитель: ${t.assignedExecutor.displayName}` : 'Исполнитель: не назначен',
     ...(t.dueAt ? [`Срок: ${formatDate(t.dueAt)}`] : []),
     ...(t.managerRating ? [`Оценка руководителя: ${t.managerRating}/5`] : []),
-    ...(t.qualityRating ? [`Оценка заявителя: ${t.qualityRating}/5`] : []),
   ].join('\n');
 }
 

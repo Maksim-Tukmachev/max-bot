@@ -21,6 +21,9 @@ describe('parseCallback', () => {
     expect(parseCallback(cb.adminCommentStart(9, 'user'))).toEqual({ type: 'admin_comment_start', number: 9, kind: 'user' });
     expect(parseCallback(cb.adminTransferTo(9, 4))).toEqual({ type: 'admin_transfer_to', number: 9, adminId: 4 });
     expect(parseCallback(cb.superDisable(2))).toEqual({ type: 'super_disable', adminId: 2 });
+    expect(parseCallback(cb.superManage)).toEqual({ type: 'super_manage' });
+    expect(parseCallback(cb.superStaffRole('MANAGER'))).toEqual({ type: 'super_staff_role', role: 'MANAGER' });
+    expect(parseCallback(cb.superStaffDepartment('EXECUTOR', 3))).toEqual({ type: 'super_staff_department', role: 'EXECUTOR', departmentId: 3 });
   });
 
   it('отвергает мусор, лишние сегменты, отрицательные и нечисловые значения', () => {

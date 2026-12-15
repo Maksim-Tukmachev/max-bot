@@ -65,48 +65,49 @@ export class StatsRepository {
     };
   }
 
-  async overview(db: Db, range: DateRange, tz: string): Promise<Overview> {
+  async overview(db: Db, range: DateRange, tz: string, departmentId: number | null = null): Promise<Overview> {
     const { from, to } = this.bounds(range, tz);
     const [row] = await db.$queryRaw<
       { created: bigint; closed: bigint; completed: bigint; active: bigint; overdue: bigint; avg_accept: number | null; avg_execution: number | null; avg_rating: number | null; on_time_pct: number | null }[]
     >(Prisma.sql`
       SELECT
-        (SELECT count(*) FROM "Ticket" WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to}) AS created,
-        (SELECT count(*) FROM "Ticket" WHERE ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to}) AS closed,
-        (SELECT count(*) FROM "Ticket" WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS completed,
-        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED')) AS active,
-        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED') AND "dueAt" IS NOT NULL AND now() > "dueAt") AS overdue,
+        (SELECT count(*) FROM "Ticket" WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS created,
+        (SELECT count(*) FROM "Ticket" WHERE ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS closed,
+        (SELECT count(*) FROM "Ticket" WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS completed,
+        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED') AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS active,
+        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED') AND "dueAt" IS NOT NULL AND now() > "dueAt" AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS overdue,
         (SELECT avg(extract(epoch FROM ("acceptedAt" - "createdAt"))) FROM "Ticket"
-           WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to} AND "acceptedAt" IS NOT NULL) AS avg_accept,
+           WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to} AND "acceptedAt" IS NOT NULL AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS avg_accept,
         (SELECT avg(extract(epoch FROM ("resolvedAt" - COALESCE("acceptedAt", "createdAt")))) FROM "Ticket"
-           WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS avg_execution,
-        (SELECT avg(CASE
-             WHEN "qualityRating" IS NOT NULL AND "managerRating" IS NOT NULL THEN ("qualityRating" + "managerRating") / 2.0
-             ELSE COALESCE("qualityRating", "managerRating")
-           END) FROM "Ticket" WHERE ("qualityRating" IS NOT NULL OR "managerRating" IS NOT NULL)
-           AND ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to}) AS avg_rating,
+           WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS avg_execution,
+        (SELECT avg("managerRating") FROM "Ticket" WHERE "managerRating" IS NOT NULL
+           AND ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS avg_rating,
         (SELECT 100.0 * count(*) FILTER (WHERE "resolvedAt" <= "dueAt") / NULLIF(count(*) FILTER (WHERE "dueAt" IS NOT NULL), 0)
-           FROM "Ticket" WHERE "resolvedAt" IS NOT NULL AND ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS on_time_pct`);
+           FROM "Ticket" WHERE "resolvedAt" IS NOT NULL AND ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to} AND (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int)) AS on_time_pct`);
     const current = await db.$queryRaw<{ status: string; n: bigint }[]>(
-      Prisma.sql`SELECT status::text AS status, count(*) AS n FROM "Ticket" GROUP BY status`,
+      Prisma.sql`SELECT status::text AS status, count(*) AS n FROM "Ticket" WHERE (${departmentId}::int IS NULL OR "departmentId" = ${departmentId}::int) GROUP BY status`,
     );
     const branches = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
       SELECT b.name, count(*) AS n FROM "Ticket" t JOIN "Branch" b ON b.id = t."branchId"
       WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
+        AND (${departmentId}::int IS NULL OR t."departmentId" = ${departmentId}::int)
       GROUP BY b.name ORDER BY n DESC, b.name`);
     const departments = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
       SELECT COALESCE(d.name, 'Не распределено') AS name, count(*) AS n
       FROM "Ticket" t LEFT JOIN "Department" d ON d.id = t."departmentId"
       WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
+        AND (${departmentId}::int IS NULL OR t."departmentId" = ${departmentId}::int)
       GROUP BY d.id, d.name ORDER BY n DESC, name`);
     const executors = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
       SELECT u."displayName" AS name, count(*) AS n
       FROM "Ticket" t JOIN "User" u ON u.id = t."assignedExecutorId"
       WHERE (t."resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND (t."resolvedAt" AT TIME ZONE 'UTC') < ${to}
+        AND (${departmentId}::int IS NULL OR t."departmentId" = ${departmentId}::int)
       GROUP BY u.id, u."displayName" ORDER BY n DESC, name LIMIT 10`);
     const categories = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
       SELECT c.name, count(*) AS n FROM "Ticket" t JOIN "TicketCategory" c ON c.id = t."categoryId"
       WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
+        AND (${departmentId}::int IS NULL OR t."departmentId" = ${departmentId}::int)
       GROUP BY c.id, c.name ORDER BY n DESC, c.name`);
     return {
       created: num(row?.created),

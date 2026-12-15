@@ -49,6 +49,13 @@ export class UserService {
     return this.users.listActiveAdmins(this.prisma);
   }
 
+  listDepartmentManagers(departmentId: number): Promise<User[]> {
+    return this.prisma.user.findMany({
+      where: { departmentId, role: Role.MANAGER, isActive: true },
+      orderBy: { displayName: 'asc' },
+    });
+  }
+
   async assignStaff(actor: User, maxUserId: bigint, role: 'MANAGER' | 'EXECUTOR', departmentId: number): Promise<User> {
     await this.permissions.require(actor, Permission.ManageStaff);
     const department = await this.prisma.department.findFirst({ where: { id: departmentId, isActive: true } });
@@ -76,6 +83,24 @@ export class UserService {
   async listDepartmentsForStaff(actor: User) {
     await this.permissions.require(actor, Permission.ManageStaff);
     return this.prisma.department.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+  }
+
+  async listStaff(actor: User): Promise<(User & { department: { name: string } | null })[]> {
+    await this.permissions.require(actor, Permission.ManageStaff);
+    return this.prisma.user.findMany({
+      where: { role: { in: [Role.MANAGER, Role.EXECUTOR] } },
+      include: { department: { select: { name: true } } },
+      orderBy: [{ departmentId: 'asc' }, { role: 'asc' }, { displayName: 'asc' }],
+    });
+  }
+
+  async disableStaff(actor: User, userId: number): Promise<User> {
+    await this.permissions.require(actor, Permission.ManageStaff);
+    const target = await this.users.findById(this.prisma, userId);
+    if (!target || (target.role !== Role.MANAGER && target.role !== Role.EXECUTOR)) throw new NotFoundError(`staff ${userId}`);
+    const updated = await this.prisma.user.update({ where: { id: userId }, data: { role: Role.USER, departmentId: null } });
+    await this.audit.recordStandalone({ actorId: actor.id, action: AuditAction.AdminDisabled, entityType: AuditEntity.User, entityId: userId, metadata: { previousRole: target.role } });
+    return updated;
   }
 
   async listAdmins(actor: User): Promise<User[]> {

@@ -38,6 +38,25 @@ export class NotificationService {
     }
   }
 
+  async notifyDepartmentManagers(ticket: TicketWithRelations): Promise<void> {
+    if (!ticket.departmentId) return;
+    const managers = await this.users.listDepartmentManagers(ticket.departmentId);
+    if (managers.length === 0) {
+      const controllers = await this.users.listActiveAdmins();
+      for (const controller of controllers) {
+        await this.send(controller, { text: `⚠️ В подразделении «${ticket.department?.name ?? 'неизвестно'}» нет руководителя. Заявка #${ticket.number} остаётся без назначения.\n\n${adminTicketCard(ticket)}`, keyboard: adminTicketKeyboardFor(ticket, controller) }, ticket.id);
+      }
+      return;
+    }
+    for (const manager of managers) {
+      await this.send(manager, {
+        text: `🆕 Новая заявка вашего подразделения\n\n${adminTicketCard(ticket)}`,
+        keyboard: adminTicketKeyboardFor(ticket, manager),
+      }, ticket.id);
+      await sleep(MAX_API.SEND_INTERVAL_MS / 6);
+    }
+  }
+
   async notifyUserStatus(ticket: TicketWithRelations, status: TicketStatus): Promise<void> {
     await this.send(
       ticket.user,

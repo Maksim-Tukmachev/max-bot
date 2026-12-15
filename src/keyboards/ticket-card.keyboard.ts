@@ -11,9 +11,6 @@ export function userTicketKeyboardFor(t: TicketWithRelations): KeyboardDef {
   const rows: KeyboardDef = [];
   if (t._count.attachments > 0) rows.push([{ text: `📎 Вложения (${t._count.attachments})`, payload: cb.ticketPhotos(t.number) }]);
   if (t.status === TicketStatus.WAITING_USER) rows.push([{ text: '✍️ Ответить', payload: cb.ticketReply(t.number) }]);
-  if (t.status === TicketStatus.CLOSED && t.qualityRating === null) {
-    rows.push([1, 2, 3, 4, 5].map((rating) => ({ text: `${rating} ⭐`, payload: cb.ticketRate(t.number, rating) })));
-  }
   rows.push([HOME]);
   return rows;
 }
@@ -25,26 +22,23 @@ export function adminTicketKeyboardFor(t: TicketWithRelations, admin: User): Key
   const canManage = isOwner || admin.role === Role.SUPERADMIN;
   if (t._count.attachments > 0) rows.push([{ text: `📎 Вложения (${t._count.attachments})`, payload: cb.ticketPhotos(t.number) }]);
 
-  if (t.status === TicketStatus.NEW) {
-    if (admin.role === Role.ADMIN || admin.role === Role.SUPERADMIN) {
-      rows.push([{ text: '🧭 Направить в подразделение', payload: cb.adminRouteMenu(t.number) }]);
-      rows.push([{ text: '⛔ Отклонить', payload: cb.adminStatusSet(t.number, TicketStatus.REJECTED) }]);
-    }
-  } else if (t.status === TicketStatus.DISTRIBUTION && (t.assignedManagerId === admin.id || admin.role === Role.SUPERADMIN)) {
-    rows.push([{ text: '👷 Назначить исполнителя', payload: cb.adminAssignMenu(t.number) }]);
-    rows.push([{ text: '⛔ Отклонить', payload: cb.adminStatusSet(t.number, TicketStatus.REJECTED) }]);
+  if (t.status === TicketStatus.DISTRIBUTION && admin.role === Role.MANAGER && admin.departmentId === t.departmentId) {
+    rows.push([{ text: '👷 Назначить исполнителя и срок', payload: cb.adminAssignMenu(t.number) }]);
+    rows.push([{ text: '⛔ Отклонить заявку', payload: cb.adminStatusSet(t.number, TicketStatus.REJECTED) }]);
   } else if (t.status === TicketStatus.ASSIGNED && t.assignedExecutorId === admin.id) {
     rows.push([{ text: '✅ Взять в работу', payload: cb.adminAccept(t.number) }]);
-  } else if (canManage && allowedTransitions(t.status).length > 0) {
-    const label = t.status === TicketStatus.WAITING_USER || t.status === TicketStatus.POSTPONED || t.status === TicketStatus.RESOLVED
-      ? '🔄 Изменить статус / вернуть в работу'
-      : '🔄 Изменить статус';
-    rows.push([{ text: label, payload: cb.adminStatusMenu(t.number) }]);
+  } else if (t.assignedExecutorId === admin.id && ([TicketStatus.IN_PROGRESS, TicketStatus.WAITING_USER, TicketStatus.POSTPONED, TicketStatus.REVISION] as TicketStatus[]).includes(t.status)) {
+    if (t.status !== TicketStatus.IN_PROGRESS && t.status !== TicketStatus.REVISION) rows.push([{ text: '▶️ Продолжить работу', payload: cb.adminStatusSet(t.number, TicketStatus.IN_PROGRESS) }]);
+    rows.push([
+      { text: '❓ Нужна информация', payload: cb.adminStatusSet(t.number, TicketStatus.WAITING_USER) },
+      { text: '📦 Жду материалы', payload: cb.adminStatusSet(t.number, TicketStatus.POSTPONED) },
+    ]);
+    rows.push([{ text: '✅ Работа выполнена — на проверку', payload: cb.adminStatusSet(t.number, TicketStatus.QUALITY_CHECK) }]);
+  } else if (t.status === TicketStatus.QUALITY_CHECK && t.assignedManagerId === admin.id) {
+    rows.push([1, 2, 3, 4, 5].map((rating) => ({ text: `✅ Закрыть ${rating}⭐`, payload: cb.adminReviewRate(t.number, rating) })));
+    rows.push([{ text: '🛠 Вернуть на доработку', payload: cb.adminStatusSet(t.number, TicketStatus.REVISION) }]);
   }
   rows.push([{ text: '💬 Добавить комментарий', payload: cb.adminCommentMenu(t.number) }]);
-  if (canManage && t.status !== TicketStatus.NEW && t.status !== TicketStatus.CLOSED) {
-    rows.push([{ text: '🔁 Передать', payload: cb.adminTransferMenu(t.number) }]);
-  }
   rows.push([{ text: '📜 История', payload: cb.adminHistory(t.number) }]);
   rows.push([HOME]);
   return rows;

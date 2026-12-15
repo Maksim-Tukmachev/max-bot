@@ -10,12 +10,15 @@ import type { UserService } from '../services/user.service';
 import { auditPageText } from '../messages/audit.messages';
 import type { AuditCategoryCode } from '../security/callback-data';
 import type { Responder } from '../bot/types';
+import type { SessionService } from '../services/session.service';
+import { SessionState } from '@prisma/client';
 
 export class SuperHandler {
   constructor(
     private readonly users: UserService,
     private readonly activation: ActivationService,
     private readonly auditView: AuditViewService,
+    private readonly sessions: SessionService,
   ) {}
 
   async admins(actor: User, res: Responder): Promise<void> {
@@ -73,6 +76,52 @@ export class SuperHandler {
   async departments(actor: User, res: Responder): Promise<void> {
     const list = await this.users.listDepartmentsForStaff(actor);
     await res.show({ text: ['Подразделения:', ...list.map((d) => `${d.id} — ${d.name}`), '', 'Добавление: /staff MAX_ID manager|executor ID'].join('\n') });
+  }
+
+  async manage(actor: User, res: Responder): Promise<void> {
+    const staff = await this.users.listStaff(actor);
+    const lines = staff.length
+      ? staff.map((u) => `• ${u.role === Role.MANAGER ? 'Руководитель' : 'Исполнитель'}: ${u.displayName} — ${u.department?.name ?? 'без отдела'}`)
+      : ['Сотрудники ещё не назначены.'];
+    await res.show({
+      text: ['⚙️ Центр управления', '', ...lines].join('\n'),
+      keyboard: [
+        [{ text: '➕ Руководитель', payload: cb.superStaffRole('MANAGER') }, { text: '➕ Исполнитель', payload: cb.superStaffRole('EXECUTOR') }],
+        [{ text: '🛡 Администраторы', payload: cb.superAdmins }, { text: '🔑 Код администратора', payload: cb.superCode }],
+        ...staff.filter((u) => u.isActive).map((u) => [{ text: `🚫 Снять роль: ${u.displayName}`, payload: cb.superStaffDisable(u.id) }]),
+        [{ text: '⬅️ В меню', payload: cb.menu }],
+      ],
+    });
+  }
+
+  async pickStaffDepartment(actor: User, role: 'MANAGER' | 'EXECUTOR', res: Responder): Promise<void> {
+    const departments = await this.users.listDepartmentsForStaff(actor);
+    await res.show({
+      text: `Куда добавить ${role === 'MANAGER' ? 'руководителя' : 'исполнителя'}?`,
+      keyboard: [...departments.map((d) => [{ text: d.name, payload: cb.superStaffDepartment(role, d.id) }]), [{ text: '⬅️ Назад', payload: cb.superManage }]],
+    });
+  }
+
+  async askStaffId(actor: User, role: 'MANAGER' | 'EXECUTOR', departmentId: number, res: Responder): Promise<void> {
+    await this.sessions.set(actor, SessionState.ENTER_STAFF_ID, { staffRole: role, staffDepartmentId: departmentId });
+    await res.show({ text: 'Отправьте MAX ID сотрудника. Он должен предварительно открыть бота и нажать /start.', keyboard: [[{ text: '✖️ Отмена', payload: cb.superManage }]] });
+  }
+
+  async onStaffId(actor: User, raw: string, res: Responder): Promise<void> {
+    const session = await this.sessions.get(actor);
+    const maxUserId = /^\d+$/.test(raw) ? BigInt(raw) : 0n;
+    if (session.state !== SessionState.ENTER_STAFF_ID || !session.draft.staffRole || !session.draft.staffDepartmentId || maxUserId <= 0n) {
+      await res.notify('Нужен числовой MAX ID.');
+      return;
+    }
+    await this.users.assignStaff(actor, maxUserId, session.draft.staffRole, session.draft.staffDepartmentId);
+    await this.sessions.reset(actor);
+    await this.manage(actor, res);
+  }
+
+  async disableStaff(actor: User, userId: number, res: Responder): Promise<void> {
+    await this.users.disableStaff(actor, userId);
+    await this.manage(actor, res);
   }
 
   /** `/activate КОД`. Возвращает true, если сообщение с кодом стоит удалить. */

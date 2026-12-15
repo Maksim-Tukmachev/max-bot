@@ -117,8 +117,6 @@ export class UpdateRouter {
         return this.users.startReply(user, action.number, res);
       case 'ticket_photos':
         return this.users.showPhotos(user, action.number, res);
-      case 'ticket_rate':
-        return this.users.rate(user, action.number, action.rating, res);
       case 'super_audit':
         return this.superH.audit(user, action.category, action.page, res);
       case 'super_admins':
@@ -127,6 +125,14 @@ export class UpdateRouter {
         return this.superH.createCode(user, res);
       case 'super_disable':
         return this.superH.disable(user, action.adminId, res);
+      case 'super_manage':
+        return this.superH.manage(user, res);
+      case 'super_staff_role':
+        return this.superH.pickStaffDepartment(user, action.role, res);
+      case 'super_staff_department':
+        return this.superH.askStaffId(user, action.role, action.departmentId, res);
+      case 'super_staff_disable':
+        return this.superH.disableStaff(user, action.userId, res);
       default:
         break;
     }
@@ -202,6 +208,10 @@ export class UpdateRouter {
     }
 
     const session = await this.sessions.get(user);
+    if (session.state === SessionState.ENTER_STAFF_ID) {
+      await this.superH.onStaffId(user, text, res);
+      return false;
+    }
     const { ticketNumber, commentKind } = session.draft;
     if (session.state === SessionState.ENTER_COMMENT && ticketNumber) {
       if (commentKind) {

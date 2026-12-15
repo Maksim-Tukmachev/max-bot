@@ -47,7 +47,7 @@ export class AdminTicketService {
     const scoped = admin.role === Role.MANAGER || admin.role === Role.EXECUTOR ? { departmentId: admin.departmentId ?? -1 } : {};
     const filters: Record<QueueKind, TicketListFilter> = {
       new: admin.role === Role.MANAGER
-        ? { statuses: [TicketStatus.DISTRIBUTION], assignedManagerId: admin.id }
+        ? { statuses: [TicketStatus.DISTRIBUTION], departmentId: admin.departmentId ?? -1 }
         : admin.role === Role.EXECUTOR
           ? { statuses: [TicketStatus.ASSIGNED], assignedExecutorId: admin.id }
           : { statuses: [TicketStatus.NEW] },
@@ -144,7 +144,7 @@ export class AdminTicketService {
   async listExecutors(manager: User, number: number) {
     await this.permissions.require(manager, Permission.AssignExecutor);
     const ticket = await this.find(manager, number);
-    if (manager.role !== Role.SUPERADMIN && ticket.assignedManagerId !== manager.id) throw new ForbiddenError('Заявка назначена другому руководителю.');
+    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || manager.departmentId !== ticket.departmentId)) throw new ForbiddenError('Заявка относится к другому подразделению.');
     if (!ticket.departmentId) throw new ConflictError('Подразделение ещё не назначено.');
     return this.departments.listExecutors(this.prisma, ticket.departmentId);
   }
@@ -152,14 +152,13 @@ export class AdminTicketService {
   async assignExecutor(manager: User, number: number, executorId: number, deadlineHours: number): Promise<TicketWithRelations> {
     await this.permissions.require(manager, Permission.AssignExecutor);
     const ticket = await this.find(manager, number);
-    if (manager.role !== Role.SUPERADMIN && ticket.assignedManagerId !== manager.id) throw new ForbiddenError('Заявка назначена другому руководителю.');
+    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || manager.departmentId !== ticket.departmentId)) throw new ForbiddenError('Заявка относится к другому подразделению.');
     const executor = await this.users.findById(this.prisma, executorId);
     if (!executor || !executor.isActive || executor.role !== Role.EXECUTOR || executor.departmentId !== ticket.departmentId) throw new ValidationError('Исполнитель недоступен.');
     if (![24, 72, 168].includes(deadlineHours)) throw new ValidationError('Недопустимый срок выполнения.');
     const dueAt = new Date(Date.now() + deadlineHours * 3_600_000);
     await inTransaction(this.prisma, async (tx) => {
-      const ownerId = ticket.assignedManagerId ?? manager.id;
-      if (!(await this.tickets.assignExecutorIfRouted(tx, ticket.id, ownerId, executor.id, dueAt))) throw new ConflictError('Заявка уже назначена.');
+      if (!ticket.departmentId || !(await this.tickets.assignExecutorIfRouted(tx, ticket.id, ticket.departmentId, manager.id, executor.id, dueAt))) throw new ConflictError('Заявку уже назначил другой руководитель.');
       await this.history.add(tx, ticket.id, TicketStatus.DISTRIBUTION, TicketStatus.ASSIGNED, manager.id);
       await this.audit.record(tx, { actorId: manager.id, action: AuditAction.TicketTransferred, entityType: AuditEntity.Ticket, entityId: ticket.id, metadata: { executorId, dueAt, deadlineHours } });
     });
@@ -173,7 +172,7 @@ export class AdminTicketService {
     const ticket = await this.find(admin, number);
     const canRejectUnassigned = to === TicketStatus.REJECTED && (
       (ticket.status === TicketStatus.NEW && (admin.role === Role.ADMIN || admin.role === Role.SUPERADMIN))
-      || (ticket.status === TicketStatus.DISTRIBUTION && (ticket.assignedManagerId === admin.id || admin.role === Role.SUPERADMIN))
+      || (ticket.status === TicketStatus.DISTRIBUTION && admin.role === Role.MANAGER && ticket.departmentId === admin.departmentId)
     );
     if (!canRejectUnassigned) await this.requireManage(admin, ticket);
     if (admin.role !== Role.SUPERADMIN) {
@@ -219,14 +218,14 @@ export class AdminTicketService {
     await inTransaction(this.prisma, async (tx) => {
       const changed = await tx.ticket.updateMany({
         where: { id: ticket.id, status: TicketStatus.QUALITY_CHECK },
-        data: { status: TicketStatus.RESOLVED, resolvedAt: new Date(), managerRating: rating },
+        data: { status: TicketStatus.CLOSED, resolvedAt: new Date(), closedAt: new Date(), managerRating: rating },
       });
       if (changed.count !== 1) throw new ConflictError('Статус заявки уже изменился.');
-      await this.history.add(tx, ticket.id, TicketStatus.QUALITY_CHECK, TicketStatus.RESOLVED, manager.id);
-      await this.audit.record(tx, { actorId: manager.id, action: AuditAction.TicketStatusChanged, entityType: AuditEntity.Ticket, entityId: ticket.id, metadata: { from: TicketStatus.QUALITY_CHECK, to: TicketStatus.RESOLVED, managerRating: rating } });
+      await this.history.add(tx, ticket.id, TicketStatus.QUALITY_CHECK, TicketStatus.CLOSED, manager.id);
+      await this.audit.record(tx, { actorId: manager.id, action: AuditAction.TicketClosed, entityType: AuditEntity.Ticket, entityId: ticket.id, metadata: { from: TicketStatus.QUALITY_CHECK, managerRating: rating } });
     });
     const fresh = await this.find(manager, number);
-    await this.notifications.notifyUserStatus(fresh, TicketStatus.RESOLVED);
+    await this.notifications.notifyUserStatus(fresh, TicketStatus.CLOSED);
     return fresh;
   }
 

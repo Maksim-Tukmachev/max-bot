@@ -49,7 +49,11 @@ export type CallbackAction =
   | { type: 'super_audit'; category: AuditCategoryCode; page: number }
   | { type: 'super_admins' }
   | { type: 'super_code' }
-  | { type: 'super_disable'; adminId: number };
+  | { type: 'super_disable'; adminId: number }
+  | { type: 'super_manage' }
+  | { type: 'super_staff_role'; role: 'MANAGER' | 'EXECUTOR' }
+  | { type: 'super_staff_department'; role: 'MANAGER' | 'EXECUTOR'; departmentId: number }
+  | { type: 'super_staff_disable'; userId: number };
 
 const int = (max: number) => z.coerce.number().int().min(0).max(max);
 const id = int(LIMITS.TICKET_NUMBER_MAX);
@@ -61,6 +65,9 @@ const STATUS_CODES: Readonly<Record<string, TicketStatus>> = {
   pp: TicketStatus.POSTPONED,
   rs: TicketStatus.RESOLVED,
   cl: TicketStatus.CLOSED,
+  qc: TicketStatus.QUALITY_CHECK,
+  rv: TicketStatus.REVISION,
+  rj: TicketStatus.REJECTED,
 };
 const CODE_BY_STATUS = Object.fromEntries(Object.entries(STATUS_CODES).map(([k, v]) => [v, k])) as Record<string, string>;
 
@@ -110,6 +117,10 @@ export const cb = {
   superAudit: (category: AuditCategoryCode = 'a', page = 0) => `s:log:${category}:${page}`,
   superCode: 's:code',
   superDisable: (adminId: number) => `s:off:${adminId}`,
+  superManage: 's:manage',
+  superStaffRole: (role: 'MANAGER' | 'EXECUTOR') => `s:role:${role === 'MANAGER' ? 'm' : 'e'}`,
+  superStaffDepartment: (role: 'MANAGER' | 'EXECUTOR', departmentId: number) => `s:dept:${role === 'MANAGER' ? 'm' : 'e'}:${departmentId}`,
+  superStaffDisable: (userId: number) => `s:staffoff:${userId}`,
 } as const;
 
 export function parseCallback(payload: string | undefined | null): CallbackAction | null {
@@ -234,6 +245,16 @@ export function parseCallback(payload: string | undefined | null): CallbackActio
     }
     case 's': {
       if (b === 'adm' && p.length === 2) return { type: 'super_admins' };
+      if (b === 'manage' && p.length === 2) return { type: 'super_manage' };
+      if (b === 'role' && p.length === 3 && (c === 'm' || c === 'e')) return { type: 'super_staff_role', role: c === 'm' ? 'MANAGER' : 'EXECUTOR' };
+      if (b === 'dept' && p.length === 4 && (c === 'm' || c === 'e')) {
+        const departmentId = num(d, id);
+        return departmentId === null ? null : { type: 'super_staff_department', role: c === 'm' ? 'MANAGER' : 'EXECUTOR', departmentId };
+      }
+      if (b === 'staffoff' && p.length === 3) {
+        const userId = num(c, id);
+        return userId === null ? null : { type: 'super_staff_disable', userId };
+      }
       if (b === 'log' && p.length === 4 && (c === 'a' || c === 'd' || c === 'm' || c === 't')) {
         const pg = num(d, page);
         return pg === null ? null : { type: 'super_audit', category: c, page: pg };

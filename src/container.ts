@@ -77,7 +77,7 @@ export function buildContainer(prisma: PrismaClient, messenger: Messenger, log: 
   const router = new UpdateRouter(
     new UserHandler(prisma, tickets, sessions, branchRepo, categoryRepo),
     new AdminHandler(adminTickets, sessions, users),
-    new SuperHandler(users, activation, new AuditViewService(prisma, auditRepo, permissions)),
+    new SuperHandler(users, activation, new AuditViewService(prisma, auditRepo, permissions), sessions),
     new StatsHandler(stats),
     new ArchiveHandler(prisma, adminTickets, sessions, branchRepo),
     sessions,

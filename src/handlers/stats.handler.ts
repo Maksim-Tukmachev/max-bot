@@ -26,10 +26,11 @@ export class StatsHandler {
   constructor(private readonly stats: StatsService) {}
 
   menu(user: User, res: Responder): Promise<void> {
+    const available = user.role === 'MANAGER' ? VIEW_BUTTONS.filter((b) => b.view === 'overview') : VIEW_BUTTONS;
     return res.show({
-      text: '📊 Статистика. Что показать?',
+      text: user.role === 'MANAGER' ? '📊 Отчёт вашего подразделения' : '📊 Центр аналитики',
       keyboard: [
-        ...VIEW_BUTTONS.filter((b) => !b.superOnly || roleHasPermission(user.role, Permission.ViewAllStats)).map((b) => [
+        ...available.filter((b) => !b.superOnly || roleHasPermission(user.role, Permission.ViewAllStats)).map((b) => [
           { text: b.label, payload: cb.adminStats(b.view, b.view === 'weeks' ? 1 : 2) },
         ]),
         [{ text: '⬅️ В меню', payload: cb.menu }],
@@ -43,7 +44,7 @@ export class StatsHandler {
       text: i === idx ? `● ${labels[i - 1]}` : (labels[i - 1] ?? ''),
       payload: cb.adminStats(view, i),
     }));
-    const others = VIEW_BUTTONS.filter((b) => b.view !== view && (!b.superOnly || roleHasPermission(user.role, Permission.ViewAllStats))).map((b) => ({
+    const others = VIEW_BUTTONS.filter((b) => user.role !== 'MANAGER' && b.view !== view && (!b.superOnly || roleHasPermission(user.role, Permission.ViewAllStats))).map((b) => ({
       text: b.label,
       payload: cb.adminStats(b.view, b.view === 'weeks' ? 1 : 2),
     }));

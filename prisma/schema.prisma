@@ -50,6 +50,7 @@ enum SessionState {
   ENTER_COMMENT
   ENTER_TICKET_NUMBER
   ENTER_ARCHIVE_QUERY
+  ENTER_STAFF_ID
 }
 
 model User {
@@ -86,6 +87,7 @@ model Department {
   sortOrder Int      @default(0)
   staff     User[]
   tickets   Ticket[]
+  categories TicketCategory[]
 }
 
 model Branch {
@@ -101,7 +103,11 @@ model TicketCategory {
   name      String   @unique @db.VarChar(120)
   isActive  Boolean  @default(true)
   sortOrder Int      @default(0)
+  departmentId Int
+  department Department @relation(fields: [departmentId], references: [id])
   tickets   Ticket[]
+
+  @@index([departmentId, isActive])
 }
 
 model Ticket {

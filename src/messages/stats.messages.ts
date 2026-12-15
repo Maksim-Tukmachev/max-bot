@@ -15,18 +15,21 @@ const rangeLabel = (fromDay: string, toDay: string): string => {
 export function overviewText(r: Ranged<Overview>): string {
   const o = r.data;
   const lines = [
-    `📊 Статистика ${periodLabel(r.days)} (${rangeLabel(r.range.fromDay, r.range.toDay)})`,
+    `📊 Сводка ${periodLabel(r.days)} (${rangeLabel(r.range.fromDay, r.range.toDay)})`,
     '',
-    `Создано заявок: ${o.created}`,
-    `Выполнено: ${o.completed}`,
-    `Сейчас в работе: ${o.active}`,
-    `⚠️ Просрочено по назначенному сроку: ${o.overdue}`,
-    `Среднее время до принятия: ${formatDuration(o.avgAcceptSeconds)}`,
-    `Среднее время выполнения: ${formatDuration(o.avgExecutionSeconds)}`,
-    `Оценка качества: ${o.avgQualityRating === null ? '—' : `${o.avgQualityRating.toFixed(1)} / 5`}`,
-    `Выполнено в срок: ${o.onTimePercent === null ? '—' : `${Math.round(o.onTimePercent)}%`}`,
+    'ЗА ПЕРИОД',
+    `📝 Создано: ${o.created}`,
+    `✅ Закрыто руководителями: ${o.completed}`,
+    `⏱ Средняя реакция: ${formatDuration(o.avgAcceptSeconds)}`,
+    `🛠 Среднее выполнение: ${formatDuration(o.avgExecutionSeconds)}`,
+    `⭐ Оценка руководителей: ${o.avgQualityRating === null ? 'нет оценок' : `${o.avgQualityRating.toFixed(1)} / 5`}`,
+    `🎯 В срок: ${o.onTimePercent === null ? 'нет данных' : `${Math.round(o.onTimePercent)}%`}`,
     '',
-    'Сейчас в системе:',
+    'СЕЙЧАС',
+    `🔧 Активных: ${o.active}`,
+    `⚠️ Просрочено: ${o.overdue}`,
+    '',
+    'ПО ЭТАПАМ',
     ...(Object.values(TicketStatus) as TicketStatus[]).map((s) => `${STATUS_LABEL[s]}: ${o.current[s] ?? 0}`),
   ];
   if (o.byBranch.length > 0) {

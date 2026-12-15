@@ -77,9 +77,11 @@ export class TicketService {
         branchId: branch.id,
         room: room.value,
         description: description.value,
+        departmentId: category.departmentId,
+        status: TicketStatus.DISTRIBUTION,
       });
       await this.tickets.addAttachments(tx, created.id, user.id, photos, files);
-      await this.history.add(tx, created.id, null, TicketStatus.NEW, user.id);
+      await this.history.add(tx, created.id, null, TicketStatus.DISTRIBUTION, user.id);
       await this.audit.record(tx, {
         actorId: user.id,
         action: AuditAction.TicketCreated,
@@ -91,7 +93,7 @@ export class TicketService {
     });
     this.log.info({ event: 'ticket.created', ticketId: ticket.id, number: ticket.number, branchId: branch.id, photos: photos.length, files: files.length }, 'ticket created');
     const fresh = (await this.tickets.findByNumber(this.prisma, ticket.number)) ?? ticket;
-    await this.notifications.notifyAdminsNewTicket(fresh);
+    await this.notifications.notifyDepartmentManagers(fresh);
     return fresh;
   }
 

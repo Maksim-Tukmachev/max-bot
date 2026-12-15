@@ -43,6 +43,8 @@ export const draftSchema = z.object({
   archiveBranch: z.number().int().optional(),
   photos: z.array(photoSchema).max(LIMITS.MAX_PHOTOS).optional(),
   files: z.array(fileSchema).max(LIMITS.MAX_FILES).optional(),
+  staffRole: z.enum(['MANAGER', 'EXECUTOR']).optional(),
+  staffDepartmentId: z.number().int().optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
 

@@ -11,16 +11,20 @@ export function mainMenuKeyboard(user: User): KeyboardDef {
       { text: '🗄 Закрытые', payload: cb.userList('closed') },
     ],
   ];
-  if (isAdminRole(user.role)) {
+  if (user.role === Role.MANAGER) {
     rows.push(
-      [
-        { text: '🆕 Новые заявки', payload: cb.adminQueue('new') },
-        { text: '🔧 В работе', payload: cb.adminQueue('prog') },
-      ],
-      [
-        { text: '👤 Мои заявки', payload: cb.adminQueue('mine') },
-        { text: '📋 Все заявки', payload: cb.adminQueue('all') },
-      ],
+      [{ text: '📥 Новые заявки отдела', payload: cb.adminQueue('new') }],
+      [{ text: '🔧 Работа отдела', payload: cb.adminQueue('prog') }, { text: '👤 Назначенные мной', payload: cb.adminQueue('mine') }],
+      [{ text: '🔎 Найти заявку', payload: cb.adminFind }, { text: '📊 Отчёт отдела', payload: cb.adminStatsMenu }],
+    );
+  } else if (user.role === Role.EXECUTOR) {
+    rows.push(
+      [{ text: '📥 Назначено мне', payload: cb.adminQueue('new') }, { text: '🔧 Моя работа', payload: cb.adminQueue('mine') }],
+      [{ text: '🔎 Найти заявку', payload: cb.adminFind }],
+    );
+  } else if (user.role === Role.ADMIN || user.role === Role.SUPERADMIN) {
+    rows.push(
+      [{ text: '📋 Контроль всех заявок', payload: cb.adminQueue('all') }],
       [
         { text: '🔎 Найти заявку', payload: cb.adminFind },
         { text: '🗄 Архив заявок', payload: cb.adminArchive('m') },
@@ -29,10 +33,7 @@ export function mainMenuKeyboard(user: User): KeyboardDef {
     );
   }
   if (user.role === Role.SUPERADMIN) {
-    rows.push([
-      { text: '👥 Администраторы', payload: cb.superAdmins },
-      { text: '🔑 Код активации', payload: cb.superCode },
-    ]);
+    rows.push([{ text: '⚙️ Центр управления', payload: cb.superManage }]);
     rows.push([{ text: '📜 Журнал действий', payload: cb.superAudit('a', 0) }]);
   }
   return rows;

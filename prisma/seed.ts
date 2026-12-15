@@ -17,8 +17,20 @@ async function main(): Promise<void> {
     for (const [index, name] of DEPARTMENTS.entries()) {
       await prisma.department.upsert({ where: { name }, create: { name, sortOrder: index }, update: {} });
     }
+    const departments = await prisma.department.findMany();
+    const departmentByName = new Map(departments.map((d) => [d.name, d.id]));
+    const categoryDepartment: Record<string, string> = {
+      'IT и оргтехника': 'Сисадмины / IT',
+      'Ремонт помещений': 'Ремонтники',
+      'Сантехника и электрика': 'Ремонтники',
+      'Хозяйственное обеспечение': 'Хозяйственный отдел',
+      'Административный вопрос': 'Административный отдел',
+      'Другое': 'Другие подразделения',
+    };
     for (const [index, name] of CATEGORIES.entries()) {
-      await prisma.ticketCategory.upsert({ where: { name }, create: { name, sortOrder: index }, update: {} });
+      const departmentId = departmentByName.get(categoryDepartment[name] ?? 'Другие подразделения');
+      if (!departmentId) throw new Error(`department for category ${name} not found`);
+      await prisma.ticketCategory.upsert({ where: { name }, create: { name, sortOrder: index, departmentId }, update: { departmentId } });
     }
     console.log(JSON.stringify({ level: 'info', msg: 'seed complete', branches: BRANCHES.length, departments: DEPARTMENTS.length, categories: CATEGORIES.length }));
   } finally {

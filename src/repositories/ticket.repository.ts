@@ -49,6 +49,8 @@ export interface CreateTicketData {
   branchId: number;
   room: string;
   description: string;
+  departmentId?: number;
+  status?: TicketStatus;
 }
 
 export class TicketRepository {
@@ -170,10 +172,10 @@ export class TicketRepository {
     return result.count === 1;
   }
 
-  async assignExecutorIfRouted(db: Db, ticketId: number, managerId: number, executorId: number, dueAt: Date): Promise<boolean> {
+  async assignExecutorIfRouted(db: Db, ticketId: number, departmentId: number, managerId: number, executorId: number, dueAt: Date): Promise<boolean> {
     const result = await db.ticket.updateMany({
-      where: { id: ticketId, status: TicketStatus.DISTRIBUTION, assignedManagerId: managerId },
-      data: { status: TicketStatus.ASSIGNED, assignedExecutorId: executorId, dueAt },
+      where: { id: ticketId, status: TicketStatus.DISTRIBUTION, departmentId, assignedManagerId: null },
+      data: { status: TicketStatus.ASSIGNED, assignedManagerId: managerId, assignedExecutorId: executorId, dueAt },
     });
     return result.count === 1;
   }
