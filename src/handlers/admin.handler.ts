@@ -73,6 +73,60 @@ export class AdminHandler {
     }
   }
 
+  async routeMenu(admin: User, number: number, res: Responder): Promise<void> {
+    await this.admin.find(admin, number);
+    const departments = await this.admin.listDepartments(admin);
+    await res.show({
+      text: `Заявка #${number}: выберите подразделение`,
+      keyboard: [
+        ...departments.map((d) => [{ text: d.name, payload: cb.adminRouteDepartment(number, d.id) }]),
+        [{ text: '⬅️ К заявке', payload: cb.ticket(number) }],
+      ],
+    });
+  }
+
+  async routeDepartment(admin: User, number: number, departmentId: number, res: Responder): Promise<void> {
+    const managers = await this.admin.listManagers(admin, departmentId);
+    await res.show({
+      text: `Заявка #${number}: выберите руководителя подразделения`,
+      keyboard: [
+        ...managers.map((m) => [{ text: m.displayName, payload: cb.adminRouteManager(number, departmentId, m.id) }]),
+        [{ text: '⬅️ Назад', payload: cb.adminRouteMenu(number) }],
+      ],
+    });
+  }
+
+  async routeManager(admin: User, number: number, departmentId: number, managerId: number, res: Responder): Promise<void> {
+    await res.show(this.card(admin, await this.admin.route(admin, number, departmentId, managerId)));
+  }
+
+  async assignMenu(manager: User, number: number, res: Responder): Promise<void> {
+    const executors = await this.admin.listExecutors(manager, number);
+    await res.show({
+      text: `Заявка #${number}: выберите исполнителя`,
+      keyboard: [
+        ...executors.map((e) => [{ text: e.displayName, payload: cb.adminAssignExecutor(number, e.id) }]),
+        [{ text: '⬅️ К заявке', payload: cb.ticket(number) }],
+      ],
+    });
+  }
+
+  async assignExecutor(manager: User, number: number, executorId: number, res: Responder): Promise<void> {
+    await res.show({
+      text: `Заявка #${number}: установите срок выполнения`,
+      keyboard: [
+        [{ text: '⚡ 24 часа', payload: cb.adminAssignDeadline(number, executorId, 24) }],
+        [{ text: '📅 3 дня', payload: cb.adminAssignDeadline(number, executorId, 72) }],
+        [{ text: '🗓 7 дней', payload: cb.adminAssignDeadline(number, executorId, 168) }],
+        [{ text: '⬅️ К исполнителям', payload: cb.adminAssignMenu(number) }],
+      ],
+    });
+  }
+
+  async assignDeadline(manager: User, number: number, executorId: number, hours: number, res: Responder): Promise<void> {
+    await res.show(this.card(manager, await this.admin.assignExecutor(manager, number, executorId, hours)));
+  }
+
   async statusMenu(admin: User, number: number, res: Responder): Promise<void> {
     const t = await this.admin.find(admin, number);
     await res.show({ text: `${adminTicketCard(t)}\n\nНовый статус:`, keyboard: statusMenuKeyboard(t) });
@@ -80,6 +134,10 @@ export class AdminHandler {
 
   async setStatus(admin: User, number: number, status: TicketStatus, res: Responder): Promise<void> {
     await res.show(this.card(admin, await this.admin.changeStatus(admin, number, status)));
+  }
+
+  async reviewRate(manager: User, number: number, rating: number, res: Responder): Promise<void> {
+    await res.show(this.card(manager, await this.admin.approveQuality(manager, number, rating)));
   }
 
   async commentMenu(admin: User, number: number, res: Responder): Promise<void> {

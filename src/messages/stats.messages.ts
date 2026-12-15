@@ -18,15 +18,28 @@ export function overviewText(r: Ranged<Overview>): string {
     `📊 Статистика ${periodLabel(r.days)} (${rangeLabel(r.range.fromDay, r.range.toDay)})`,
     '',
     `Создано заявок: ${o.created}`,
-    `Закрыто заявок: ${o.closed}`,
+    `Выполнено: ${o.completed}`,
+    `Сейчас в работе: ${o.active}`,
+    `⚠️ Просрочено по назначенному сроку: ${o.overdue}`,
     `Среднее время до принятия: ${formatDuration(o.avgAcceptSeconds)}`,
-    `Среднее время до закрытия: ${formatDuration(o.avgCloseSeconds)}`,
+    `Среднее время выполнения: ${formatDuration(o.avgExecutionSeconds)}`,
+    `Оценка качества: ${o.avgQualityRating === null ? '—' : `${o.avgQualityRating.toFixed(1)} / 5`}`,
+    `Выполнено в срок: ${o.onTimePercent === null ? '—' : `${Math.round(o.onTimePercent)}%`}`,
     '',
     'Сейчас в системе:',
     ...(Object.values(TicketStatus) as TicketStatus[]).map((s) => `${STATUS_LABEL[s]}: ${o.current[s] ?? 0}`),
   ];
   if (o.byBranch.length > 0) {
     lines.push('', 'По филиалам (создано):', ...o.byBranch.map((b) => `• ${b.name}: ${b.count}`));
+  }
+  if (o.byDepartment.length > 0) {
+    lines.push('', 'По подразделениям:', ...o.byDepartment.map((d) => `• ${d.name}: ${d.count}`));
+  }
+  if (o.byExecutor.length > 0) {
+    lines.push('', 'По исполнителям (выполнено):', ...o.byExecutor.map((e) => `• ${e.name}: ${e.count}`));
+  }
+  if (o.byCategory.length > 0) {
+    lines.push('', 'По типам заявок:', ...o.byCategory.map((c) => `• ${c.name}: ${c.count}`));
   }
   return lines.join('\n');
 }

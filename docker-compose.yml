@@ -1,10 +1,18 @@
 name: max-helpdesk
 
+# Ротация логов Docker: не более 5 файлов по 20 МБ на контейнер (иначе диск рано или поздно заполнится).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     env_file: .env
+    logging: *default-logging
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks: [internal]
@@ -27,11 +35,15 @@ services:
       db:
         condition: service_healthy
     networks: [internal]
+    logging: *default-logging
     environment:
       # Корневой УЦ Минцифры: сертификат platform-api2.max.ru выдан им. Доверие только для процесса приложения.
       NODE_EXTRA_CA_CERTS: /etc/ssl/extra/Russian_Trusted_CA.pem
+      # Файловые логи с суточной ротацией: переживают пересоздание контейнера (docker logs при этом пропадают).
+      LOG_DIR: /var/log/helpdesk
     volumes:
       - ./certs/Russian_Trusted_CA.pem:/etc/ssl/extra/Russian_Trusted_CA.pem:ro
+      - ./logs:/var/log/helpdesk
     stop_grace_period: 30s
     read_only: true
     tmpfs:
@@ -51,6 +63,7 @@ services:
     profiles: ["webhook"]
     image: nginx:1.27-alpine
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       app:
         condition: service_healthy

@@ -10,6 +10,8 @@ export interface Screen {
   keyboard?: KeyboardDef;
   /** Токены изображений MAX, прикладываются к сообщению. */
   images?: string[];
+  /** Токены файлов MAX, прикладываются без локального хранения. */
+  files?: string[];
 }
 
 export interface Messenger {

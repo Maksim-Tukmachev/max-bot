@@ -21,6 +21,7 @@ export interface TestEnv {
   c: Container;
   messenger: FakeMessenger;
   branchId: number;
+  categoryId: number;
 }
 
 export function createPrismaForTests(): PrismaClient {
@@ -29,16 +30,17 @@ export function createPrismaForTests(): PrismaClient {
 
 export async function resetDb(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "AuditLog","ProcessedWebhook","UserSession","AdminActivationCode","TicketComment","TicketStatusHistory","Ticket","Branch","User" RESTART IDENTITY CASCADE',
+    'TRUNCATE "AuditLog","ProcessedWebhook","UserSession","AdminActivationCode","TicketComment","TicketStatusHistory","Ticket","TicketCategory","Branch","User" RESTART IDENTITY CASCADE',
   );
 }
 
 export async function setup(prisma: PrismaClient): Promise<TestEnv> {
   await resetDb(prisma);
   const branch = await prisma.branch.create({ data: { name: 'Тестовый филиал' } });
+  const category = await prisma.ticketCategory.create({ data: { name: 'Тестовая категория' } });
   const messenger = new FakeMessenger();
   const c = buildContainer(prisma, messenger, logger.child({}, { level: 'silent' }));
-  return { prisma, c, messenger, branchId: branch.id };
+  return { prisma, c, messenger, branchId: branch.id, categoryId: category.id };
 }
 
 let counter = 1000;

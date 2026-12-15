@@ -50,3 +50,10 @@ export function startOfLocalDay(day: string, tz: string): Date {
   const first = guess - offsetMs(new Date(guess), tz);
   return new Date(guess - offsetMs(new Date(first), tz));
 }
+
+/** «16.11 14:02» в заданном часовом поясе. */
+export function formatShortDateTime(date: Date, tz: string): string {
+  const parts = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('day')}.${get('month')} ${get('hour')}:${get('minute')}`;
+}

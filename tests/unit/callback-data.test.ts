@@ -6,11 +6,17 @@ describe('parseCallback', () => {
   it('разбирает все генерируемые payload (round-trip)', () => {
     expect(parseCallback(cb.menu)).toEqual({ type: 'menu' });
     expect(parseCallback(cb.userBranch(3))).toEqual({ type: 'user_branch', branchId: 3 });
+    expect(parseCallback(cb.userCategory(4))).toEqual({ type: 'user_category', categoryId: 4 });
     expect(parseCallback(cb.userList('closed', 2))).toEqual({ type: 'user_list', kind: 'closed', page: 2 });
     expect(parseCallback(cb.ticketPhotos(15))).toEqual({ type: 'ticket_photos', number: 15 });
+    expect(parseCallback(cb.ticketRate(15, 5))).toEqual({ type: 'ticket_rate', number: 15, rating: 5 });
     expect(parseCallback(cb.ticket(15))).toEqual({ type: 'ticket_open', number: 15 });
     expect(parseCallback(cb.adminQueue('mine', 1))).toEqual({ type: 'admin_queue', kind: 'mine', page: 1 });
     expect(parseCallback(cb.adminAccept(9))).toEqual({ type: 'admin_accept', number: 9 });
+    expect(parseCallback(cb.adminRouteManager(9, 3, 7))).toEqual({ type: 'admin_route_manager', number: 9, departmentId: 3, managerId: 7 });
+    expect(parseCallback(cb.adminAssignExecutor(9, 8))).toEqual({ type: 'admin_assign_executor', number: 9, executorId: 8 });
+    expect(parseCallback(cb.adminAssignDeadline(9, 8, 72))).toEqual({ type: 'admin_assign_deadline', number: 9, executorId: 8, hours: 72 });
+    expect(parseCallback(cb.adminReviewRate(9, 4))).toEqual({ type: 'admin_review_rate', number: 9, rating: 4 });
     expect(parseCallback(cb.adminStatusSet(9, TicketStatus.RESOLVED))).toEqual({ type: 'admin_status_set', number: 9, status: TicketStatus.RESOLVED });
     expect(parseCallback(cb.adminCommentStart(9, 'user'))).toEqual({ type: 'admin_comment_start', number: 9, kind: 'user' });
     expect(parseCallback(cb.adminTransferTo(9, 4))).toEqual({ type: 'admin_transfer_to', number: 9, adminId: 4 });
@@ -18,7 +24,7 @@ describe('parseCallback', () => {
   });
 
   it('отвергает мусор, лишние сегменты, отрицательные и нечисловые значения', () => {
-    for (const bad of [undefined, '', 'x', 'a:acc', 'a:acc:-1', 'a:acc:abc', 'a:acc:1:2', 'a:st:1:zz', 'a:q:evil:0', 'u:br:1.5', 't:99999999999', 'm:1', 'x'.repeat(100)]) {
+    for (const bad of [undefined, '', 'x', 'a:acc', 'a:acc:-1', 'a:acc:abc', 'a:acc:1:2', 'a:st:1:zz', 'a:q:evil:0', 'u:br:1.5', 't:rate:1:0', 't:rate:1:6', 't:99999999999', 'm:1', 'x'.repeat(100)]) {
       expect(parseCallback(bad)).toBeNull();
     }
   });

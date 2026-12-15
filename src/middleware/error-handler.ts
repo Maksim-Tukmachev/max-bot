@@ -4,7 +4,7 @@ import type { Logger } from '../utils/logger';
 /** Подробности ошибок — только в лог; клиенту HTTP — общий ответ. */
 export function registerErrorHandler(app: FastifyInstance, log: Logger): void {
   app.setErrorHandler((err: FastifyError, req, reply) => {
-    log.error({ err, url: req.url }, 'http error');
+    log.error({ event: 'http.error', err, method: req.method, url: req.url.split('?')[0] }, 'http error');
     const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     reply.code(status).send({ status: 'error' });
   });

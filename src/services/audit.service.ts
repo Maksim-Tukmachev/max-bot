@@ -26,7 +26,7 @@ export class AuditService {
     try {
       await this.repo.add(this.prisma, input);
     } catch (err) {
-      this.log.error({ err, action: input.action }, 'audit write failed');
+      this.log.error({ event: 'audit.write_failed', err, action: input.action }, 'audit write failed');
     }
   }
 

@@ -1,4 +1,4 @@
-import { ImageAttachment, Keyboard, type Api } from '@maxhub/max-bot-api';
+import { FileAttachment, ImageAttachment, Keyboard, type Api } from '@maxhub/max-bot-api';
 import { MAX_API, LIMITS } from '../config/constants';
 import type { KeyboardDef, Messenger, Screen } from '../types/messenger';
 import type { Logger } from '../utils/logger';
@@ -12,6 +12,7 @@ export const toKeyboardAttachment = (keyboard: KeyboardDef) =>
 export function screenAttachments(screen: Screen) {
   return [
     ...(screen.images ?? []).map((token) => new ImageAttachment({ token }).toJson()),
+    ...(screen.files ?? []).map((token) => new FileAttachment({ token }).toJson()),
     ...(screen.keyboard ? [toKeyboardAttachment(screen.keyboard)] : []),
   ];
 }
@@ -50,7 +51,7 @@ export class MaxMessenger implements Messenger {
         await this.api.sendMessageToUser(userId, text, extra);
         return true;
       } catch (err) {
-        this.log.error({ err, attempt }, 'MAX sendMessage failed');
+        this.log.error({ event: 'max.send_failed', err, attempt }, 'MAX sendMessage failed');
         await sleep(attempt * 1000);
       }
     }

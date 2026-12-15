@@ -57,6 +57,7 @@ describe.skipIf(!TEST_DB_URL)('статистика и архив (PostgreSQL)',
     const t = await prisma.ticket.create({
       data: {
         userId: (s.by ?? author).id,
+        categoryId: env.categoryId,
         branchId: s.branchId ?? env.branchId,
         room: s.room ?? '1',
         description: s.description ?? 'описание',

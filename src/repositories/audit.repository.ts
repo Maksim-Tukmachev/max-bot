@@ -24,6 +24,20 @@ export class AuditRepository {
     });
   }
 
+  async listPage(db: Db, actions: readonly string[] | null, skip: number, take: number) {
+    const where = actions ? { action: { in: [...actions] } } : {};
+    const [rows, total] = await Promise.all([
+      db.auditLog.findMany({ where, include: { actor: true }, orderBy: { id: 'desc' }, skip, take }),
+      db.auditLog.count({ where }),
+    ]);
+    const ticketIds = [...new Set(rows.filter((r) => r.entityType === 'Ticket' && r.entityId).map((r) => Number(r.entityId)))].filter(Number.isInteger);
+    const tickets = ticketIds.length
+      ? await db.ticket.findMany({ where: { id: { in: ticketIds } }, select: { id: true, number: true } })
+      : [];
+    const numberById = new Map(tickets.map((t) => [t.id, t.number]));
+    return { rows, total, numberById };
+  }
+
   listForEntity(db: Db, entityType: string, entityId: string | number, actions: readonly string[]) {
     return db.auditLog.findMany({
       where: { entityType, entityId: String(entityId), action: { in: [...actions] } },

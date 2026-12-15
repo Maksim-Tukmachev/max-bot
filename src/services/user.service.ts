@@ -2,9 +2,10 @@ import { Role, type PrismaClient, type User } from '@prisma/client';
 import { AuditAction, AuditEntity } from '../domain/enums';
 import { Permission } from '../domain/permissions';
 import { UserRepository } from '../repositories/user.repository';
-import { ForbiddenError, NotFoundError } from '../utils/errors';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors';
 import { LIMITS } from '../config/constants';
 import { normalizeText, truncate } from '../utils/text';
+import type { Logger } from '../utils/logger';
 import type { AuditService } from './audit.service';
 import type { PermissionService } from './permission.service';
 
@@ -14,6 +15,7 @@ export class UserService {
     private readonly users: UserRepository,
     private readonly audit: AuditService,
     private readonly permissions: PermissionService,
+    private readonly log: Logger,
   ) {}
 
   /** Роль всегда берётся из БД по MAX user_id — из входящих данных она не читается. */
@@ -31,6 +33,7 @@ export class UserService {
         : await this.prisma.user.update({ where: { id: existing.id }, data: { role: Role.SUPERADMIN, isActive: true } })
       : await this.prisma.user.create({ data: { maxUserId, displayName: 'Superadmin', role: Role.SUPERADMIN } });
     if (!existing || existing.role !== Role.SUPERADMIN) {
+      this.log.info({ event: 'superadmin.ensured', userId: user.id }, 'superadmin ensured');
       await this.audit.recordStandalone({
         actorId: null,
         action: AuditAction.AdminCreated,
@@ -46,6 +49,35 @@ export class UserService {
     return this.users.listActiveAdmins(this.prisma);
   }
 
+  async assignStaff(actor: User, maxUserId: bigint, role: 'MANAGER' | 'EXECUTOR', departmentId: number): Promise<User> {
+    await this.permissions.require(actor, Permission.ManageStaff);
+    const department = await this.prisma.department.findFirst({ where: { id: departmentId, isActive: true } });
+    if (!department) throw new ValidationError('Подразделение не найдено.');
+    if (actor.role === Role.MANAGER && (role !== Role.EXECUTOR || actor.departmentId !== departmentId)) {
+      throw new ForbiddenError('Руководитель может добавлять только исполнителей своего подразделения.');
+    }
+    const target = await this.users.findByMaxId(this.prisma, maxUserId);
+    if (!target) throw new ValidationError('Пользователь сначала должен открыть бота и нажать /start.');
+    if (target.role === Role.SUPERADMIN) throw new ForbiddenError('Нельзя изменить роль главного администратора.');
+    const updated = await this.prisma.user.update({
+      where: { id: target.id },
+      data: { role, departmentId, isActive: true },
+    });
+    await this.audit.recordStandalone({
+      actorId: actor.id,
+      action: AuditAction.AdminCreated,
+      entityType: AuditEntity.User,
+      entityId: updated.id,
+      metadata: { role, departmentId, source: 'staff_command' },
+    });
+    return updated;
+  }
+
+  async listDepartmentsForStaff(actor: User) {
+    await this.permissions.require(actor, Permission.ManageStaff);
+    return this.prisma.department.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+  }
+
   async listAdmins(actor: User): Promise<User[]> {
     await this.permissions.require(actor, Permission.ManageAdmins);
     return this.users.listAdmins(this.prisma);
@@ -58,6 +90,7 @@ export class UserService {
     if (target.role === Role.SUPERADMIN) throw new ForbiddenError('cannot disable superadmin');
     // Снимаем только админскую роль: как обычный сотрудник человек продолжает пользоваться ботом.
     const updated = await this.prisma.user.update({ where: { id: target.id }, data: { role: Role.USER } });
+    this.log.info({ event: 'admin.disabled', actorId: actor.id, targetId: target.id }, 'admin role removed');
     await this.audit.recordStandalone({
       actorId: actor.id,
       action: AuditAction.AdminDisabled,

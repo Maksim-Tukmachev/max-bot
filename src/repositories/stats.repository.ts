@@ -10,11 +10,20 @@ export interface DateRange {
 
 export interface Overview {
   created: number;
+  /** Закрыто окончательно; сохранено отдельно от completed для архивных отчётов. */
   closed: number;
+  completed: number;
+  active: number;
+  overdue: number;
   avgAcceptSeconds: number | null;
-  avgCloseSeconds: number | null;
+  avgExecutionSeconds: number | null;
+  avgQualityRating: number | null;
+  onTimePercent: number | null;
   current: Record<string, number>;
   byBranch: { name: string; count: number }[];
+  byDepartment: { name: string; count: number }[];
+  byExecutor: { name: string; count: number }[];
+  byCategory: { name: string; count: number }[];
 }
 
 export interface DayRow {
@@ -59,15 +68,25 @@ export class StatsRepository {
   async overview(db: Db, range: DateRange, tz: string): Promise<Overview> {
     const { from, to } = this.bounds(range, tz);
     const [row] = await db.$queryRaw<
-      { created: bigint; closed: bigint; avg_accept: number | null; avg_close: number | null }[]
+      { created: bigint; closed: bigint; completed: bigint; active: bigint; overdue: bigint; avg_accept: number | null; avg_execution: number | null; avg_rating: number | null; on_time_pct: number | null }[]
     >(Prisma.sql`
       SELECT
         (SELECT count(*) FROM "Ticket" WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to}) AS created,
         (SELECT count(*) FROM "Ticket" WHERE ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to}) AS closed,
+        (SELECT count(*) FROM "Ticket" WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS completed,
+        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED')) AS active,
+        (SELECT count(*) FROM "Ticket" WHERE status NOT IN ('CLOSED', 'REJECTED') AND "dueAt" IS NOT NULL AND now() > "dueAt") AS overdue,
         (SELECT avg(extract(epoch FROM ("acceptedAt" - "createdAt"))) FROM "Ticket"
            WHERE ("createdAt" AT TIME ZONE 'UTC') >= ${from} AND ("createdAt" AT TIME ZONE 'UTC') < ${to} AND "acceptedAt" IS NOT NULL) AS avg_accept,
-        (SELECT avg(extract(epoch FROM ("closedAt" - "createdAt"))) FROM "Ticket"
-           WHERE ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to}) AS avg_close`);
+        (SELECT avg(extract(epoch FROM ("resolvedAt" - COALESCE("acceptedAt", "createdAt")))) FROM "Ticket"
+           WHERE ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS avg_execution,
+        (SELECT avg(CASE
+             WHEN "qualityRating" IS NOT NULL AND "managerRating" IS NOT NULL THEN ("qualityRating" + "managerRating") / 2.0
+             ELSE COALESCE("qualityRating", "managerRating")
+           END) FROM "Ticket" WHERE ("qualityRating" IS NOT NULL OR "managerRating" IS NOT NULL)
+           AND ("closedAt" AT TIME ZONE 'UTC') >= ${from} AND ("closedAt" AT TIME ZONE 'UTC') < ${to}) AS avg_rating,
+        (SELECT 100.0 * count(*) FILTER (WHERE "resolvedAt" <= "dueAt") / NULLIF(count(*) FILTER (WHERE "dueAt" IS NOT NULL), 0)
+           FROM "Ticket" WHERE "resolvedAt" IS NOT NULL AND ("resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND ("resolvedAt" AT TIME ZONE 'UTC') < ${to}) AS on_time_pct`);
     const current = await db.$queryRaw<{ status: string; n: bigint }[]>(
       Prisma.sql`SELECT status::text AS status, count(*) AS n FROM "Ticket" GROUP BY status`,
     );
@@ -75,13 +94,35 @@ export class StatsRepository {
       SELECT b.name, count(*) AS n FROM "Ticket" t JOIN "Branch" b ON b.id = t."branchId"
       WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
       GROUP BY b.name ORDER BY n DESC, b.name`);
+    const departments = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
+      SELECT COALESCE(d.name, 'Не распределено') AS name, count(*) AS n
+      FROM "Ticket" t LEFT JOIN "Department" d ON d.id = t."departmentId"
+      WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
+      GROUP BY d.id, d.name ORDER BY n DESC, name`);
+    const executors = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
+      SELECT u."displayName" AS name, count(*) AS n
+      FROM "Ticket" t JOIN "User" u ON u.id = t."assignedExecutorId"
+      WHERE (t."resolvedAt" AT TIME ZONE 'UTC') >= ${from} AND (t."resolvedAt" AT TIME ZONE 'UTC') < ${to}
+      GROUP BY u.id, u."displayName" ORDER BY n DESC, name LIMIT 10`);
+    const categories = await db.$queryRaw<{ name: string; n: bigint }[]>(Prisma.sql`
+      SELECT c.name, count(*) AS n FROM "Ticket" t JOIN "TicketCategory" c ON c.id = t."categoryId"
+      WHERE (t."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (t."createdAt" AT TIME ZONE 'UTC') < ${to}
+      GROUP BY c.id, c.name ORDER BY n DESC, c.name`);
     return {
       created: num(row?.created),
       closed: num(row?.closed),
+      completed: num(row?.completed),
+      active: num(row?.active),
+      overdue: num(row?.overdue),
       avgAcceptSeconds: numOrNull(row?.avg_accept),
-      avgCloseSeconds: numOrNull(row?.avg_close),
+      avgExecutionSeconds: numOrNull(row?.avg_execution),
+      avgQualityRating: numOrNull(row?.avg_rating),
+      onTimePercent: numOrNull(row?.on_time_pct),
       current: Object.fromEntries(current.map((r) => [r.status, num(r.n)])),
       byBranch: branches.map((r) => ({ name: r.name, count: num(r.n) })),
+      byDepartment: departments.map((r) => ({ name: r.name, count: num(r.n) })),
+      byExecutor: executors.map((r) => ({ name: r.name, count: num(r.n) })),
+      byCategory: categories.map((r) => ({ name: r.name, count: num(r.n) })),
     };
   }
 
@@ -114,7 +155,7 @@ export class StatsRepository {
   }
 
   /**
-   * Сотрудники-исполнители. «Принял» — смена NEW→IN_PROGRESS в истории; «выполнил» — первый перевод заявки
+   * Сотрудники-исполнители. «Принял» — смена ASSIGNED→IN_PROGRESS в истории; «выполнил» — первый перевод заявки
    * в RESOLVED/CLOSED (одна заявка засчитывается одному человеку один раз). Время считается от создания заявки.
    */
   async employees(db: Db, range: DateRange, tz: string, onlyAdminId: number | null): Promise<EmployeeRow[]> {
@@ -126,7 +167,7 @@ export class StatsRepository {
         SELECT h."changedBy" AS admin_id, count(*) AS n,
                avg(extract(epoch FROM (h."createdAt" - t."createdAt"))) AS avg_s
         FROM "TicketStatusHistory" h JOIN "Ticket" t ON t.id = h."ticketId"
-        WHERE h."oldStatus" = 'NEW' AND h."newStatus" = 'IN_PROGRESS'
+        WHERE h."oldStatus" = 'ASSIGNED' AND h."newStatus" = 'IN_PROGRESS'
           AND (h."createdAt" AT TIME ZONE 'UTC') >= ${from} AND (h."createdAt" AT TIME ZONE 'UTC') < ${to}
         GROUP BY h."changedBy"
       ),
@@ -143,9 +184,9 @@ export class StatsRepository {
         GROUP BY "changedBy"
       ),
       load AS (
-        SELECT "assignedAdminId" AS admin_id, count(*) AS n FROM "Ticket"
-        WHERE status IN ('IN_PROGRESS', 'WAITING_USER', 'POSTPONED') AND "assignedAdminId" IS NOT NULL
-        GROUP BY "assignedAdminId"
+        SELECT "assignedExecutorId" AS admin_id, count(*) AS n FROM "Ticket"
+        WHERE status IN ('ASSIGNED', 'IN_PROGRESS', 'WAITING_USER', 'POSTPONED', 'REVISION') AND "assignedExecutorId" IS NOT NULL
+        GROUP BY "assignedExecutorId"
       )
       SELECT u.id, u."displayName" AS name,
              COALESCE(a.n, 0) AS accepted, a.avg_s AS avg_accept,
@@ -155,7 +196,7 @@ export class StatsRepository {
       LEFT JOIN accepted a ON a.admin_id = u.id
       LEFT JOIN done d ON d.admin_id = u.id
       LEFT JOIN load l ON l.admin_id = u.id
-      WHERE (u.role IN ('ADMIN', 'SUPERADMIN') OR a.n IS NOT NULL OR d.n IS NOT NULL OR l.n IS NOT NULL)
+      WHERE (u.role IN ('EXECUTOR', 'SUPERADMIN') OR a.n IS NOT NULL OR d.n IS NOT NULL OR l.n IS NOT NULL)
         AND (${onlyAdminId}::int IS NULL OR u.id = ${onlyAdminId}::int)
       ORDER BY COALESCE(d.n, 0) DESC, COALESCE(a.n, 0) DESC, u."displayName"`);
     return rows.map((r) => ({

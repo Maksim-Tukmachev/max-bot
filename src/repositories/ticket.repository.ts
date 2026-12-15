@@ -1,10 +1,14 @@
-import { Prisma, TicketStatus } from '@prisma/client';
+import { AttachmentKind, Prisma, TicketStatus } from '@prisma/client';
 import type { Db } from '../utils/prisma';
 
 export const ticketInclude = {
   branch: true,
+  category: true,
   user: true,
   assignedAdmin: true,
+  department: true,
+  assignedManager: true,
+  assignedExecutor: true,
   _count: { select: { attachments: true } },
 } satisfies Prisma.TicketInclude;
 
@@ -14,6 +18,9 @@ export interface TicketListFilter {
   statuses?: readonly TicketStatus[];
   userId?: number;
   assignedAdminId?: number;
+  departmentId?: number;
+  assignedManagerId?: number;
+  assignedExecutorId?: number;
 }
 
 /** Prisma `contains` не экранирует % и _ — делаем это сами, чтобы поиск был буквальным. */
@@ -30,8 +37,15 @@ export interface PhotoData {
   photoId?: number;
 }
 
+export interface FileData {
+  token: string;
+  fileName: string;
+  fileSize: number;
+}
+
 export interface CreateTicketData {
   userId: number;
+  categoryId: number;
   branchId: number;
   room: string;
   description: string;
@@ -65,15 +79,23 @@ export class TicketRepository {
     return { items, total };
   }
 
-  async addAttachments(db: Db, ticketId: number, uploadedById: number, photos: readonly PhotoData[]): Promise<void> {
-    if (photos.length === 0) return;
+  async addAttachments(db: Db, ticketId: number, uploadedById: number, photos: readonly PhotoData[], files: readonly FileData[] = []): Promise<void> {
+    if (photos.length === 0 && files.length === 0) return;
     await db.ticketAttachment.createMany({
-      data: photos.map((p) => ({ ticketId, uploadedById, token: p.token, photoId: p.photoId ?? null })),
+      data: [
+        ...photos.map((p) => ({ ticketId, uploadedById, token: p.token, photoId: p.photoId ?? null, kind: AttachmentKind.IMAGE })),
+        ...files.map((f) => ({ ticketId, uploadedById, token: f.token, kind: AttachmentKind.FILE, fileName: f.fileName, fileSize: f.fileSize })),
+      ],
     });
   }
 
   async attachmentTokens(db: Db, ticketId: number): Promise<string[]> {
-    const rows = await db.ticketAttachment.findMany({ where: { ticketId }, orderBy: { id: 'asc' }, select: { token: true } });
+    const rows = await db.ticketAttachment.findMany({ where: { ticketId, kind: AttachmentKind.IMAGE }, orderBy: { id: 'asc' }, select: { token: true } });
+    return rows.map((r) => r.token);
+  }
+
+  async fileTokens(db: Db, ticketId: number): Promise<string[]> {
+    const rows = await db.ticketAttachment.findMany({ where: { ticketId, kind: AttachmentKind.FILE }, orderBy: { id: 'asc' }, select: { token: true } });
     return rows.map((r) => r.token);
   }
 
@@ -90,6 +112,9 @@ export class TicketRepository {
       ...(filter.statuses ? { status: { in: [...filter.statuses] } } : {}),
       ...(filter.userId !== undefined ? { userId: filter.userId } : {}),
       ...(filter.assignedAdminId !== undefined ? { assignedAdminId: filter.assignedAdminId } : {}),
+      ...(filter.departmentId !== undefined ? { departmentId: filter.departmentId } : {}),
+      ...(filter.assignedManagerId !== undefined ? { assignedManagerId: filter.assignedManagerId } : {}),
+      ...(filter.assignedExecutorId !== undefined ? { assignedExecutorId: filter.assignedExecutorId } : {}),
     };
   }
 
@@ -108,7 +133,7 @@ export class TicketRepository {
    */
   async acceptIfFree(db: Db, ticketId: number, adminId: number): Promise<boolean> {
     const result = await db.ticket.updateMany({
-      where: { id: ticketId, status: TicketStatus.NEW, assignedAdminId: null },
+      where: { id: ticketId, status: TicketStatus.ASSIGNED, assignedExecutorId: adminId },
       data: { status: TicketStatus.IN_PROGRESS, assignedAdminId: adminId, acceptedAt: new Date() },
     });
     return result.count === 1;
@@ -133,6 +158,22 @@ export class TicketRepository {
     const result = await db.ticket.updateMany({
       where: { id: ticketId, assignedAdminId: fromAdminId, status: { notIn: [TicketStatus.NEW, TicketStatus.CLOSED] } },
       data: { assignedAdminId: toAdminId },
+    });
+    return result.count === 1;
+  }
+
+  async routeToDepartmentIfNew(db: Db, ticketId: number, departmentId: number, managerId: number): Promise<boolean> {
+    const result = await db.ticket.updateMany({
+      where: { id: ticketId, status: TicketStatus.NEW, departmentId: null },
+      data: { status: TicketStatus.DISTRIBUTION, departmentId, assignedManagerId: managerId },
+    });
+    return result.count === 1;
+  }
+
+  async assignExecutorIfRouted(db: Db, ticketId: number, managerId: number, executorId: number, dueAt: Date): Promise<boolean> {
+    const result = await db.ticket.updateMany({
+      where: { id: ticketId, status: TicketStatus.DISTRIBUTION, assignedManagerId: managerId },
+      data: { status: TicketStatus.ASSIGNED, assignedExecutorId: executorId, dueAt },
     });
     return result.count === 1;
   }

@@ -17,11 +17,13 @@ describe('permissions', () => {
 });
 
 describe('ticket transitions', () => {
-  it('NEW можно только принять, CLOSED — финальный', () => {
-    expect(canTransition(TicketStatus.NEW, TicketStatus.IN_PROGRESS)).toBe(true);
+  it('NEW сначала распределяется, CLOSED — финальный', () => {
+    expect(canTransition(TicketStatus.NEW, TicketStatus.DISTRIBUTION)).toBe(true);
+    expect(canTransition(TicketStatus.NEW, TicketStatus.IN_PROGRESS)).toBe(false);
     expect(canTransition(TicketStatus.NEW, TicketStatus.CLOSED)).toBe(false);
     expect(canTransition(TicketStatus.CLOSED, TicketStatus.IN_PROGRESS)).toBe(false);
-    expect(canTransition(TicketStatus.RESOLVED, TicketStatus.IN_PROGRESS)).toBe(true);
+    expect(canTransition(TicketStatus.QUALITY_CHECK, TicketStatus.REVISION)).toBe(true);
+    expect(canTransition(TicketStatus.QUALITY_CHECK, TicketStatus.RESOLVED)).toBe(true);
   });
 });
 

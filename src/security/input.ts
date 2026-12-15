@@ -24,7 +24,15 @@ export const photoSchema = z.object({
 });
 export type PhotoRef = z.infer<typeof photoSchema>;
 
+export const fileSchema = z.object({
+  token: z.string().min(1).max(500),
+  fileName: z.string().min(1).max(255),
+  fileSize: z.number().int().min(0).max(LIMITS.MAX_FILE_SIZE_BYTES),
+});
+export type FileRef = z.infer<typeof fileSchema>;
+
 export const draftSchema = z.object({
+  categoryId: z.number().int().optional(),
   branchId: z.number().int().optional(),
   room: z.string().max(LIMITS.ROOM_MAX).optional(),
   description: z.string().max(LIMITS.DESCRIPTION_MAX).optional(),
@@ -34,6 +42,7 @@ export const draftSchema = z.object({
   archivePeriod: z.enum(['t', 'w', 'm', 'a']).optional(),
   archiveBranch: z.number().int().optional(),
   photos: z.array(photoSchema).max(LIMITS.MAX_PHOTOS).optional(),
+  files: z.array(fileSchema).max(LIMITS.MAX_FILES).optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
 

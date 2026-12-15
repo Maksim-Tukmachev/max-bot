@@ -11,16 +11,23 @@ datasource db {
 enum Role {
   USER
   ADMIN
+  MANAGER
+  EXECUTOR
   SUPERADMIN
 }
 
 enum TicketStatus {
   NEW
+  DISTRIBUTION
+  ASSIGNED
   IN_PROGRESS
   WAITING_USER
   POSTPONED
+  QUALITY_CHECK
+  REVISION
   RESOLVED
   CLOSED
+  REJECTED
 }
 
 enum CommentVisibility {
@@ -28,8 +35,14 @@ enum CommentVisibility {
   USER
 }
 
+enum AttachmentKind {
+  IMAGE
+  FILE
+}
+
 enum SessionState {
   IDLE
+  SELECT_CATEGORY
   SELECT_BRANCH
   ENTER_ROOM
   ENTER_DESCRIPTION
@@ -44,12 +57,16 @@ model User {
   maxUserId   BigInt   @unique
   displayName String   @db.VarChar(200)
   role        Role     @default(USER)
+  departmentId Int?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   lastSeenAt  DateTime @default(now())
 
   tickets         Ticket[]              @relation("TicketAuthor")
   assignedTickets Ticket[]              @relation("TicketAssignee")
+  managedTickets  Ticket[]              @relation("TicketManager")
+  executedTickets Ticket[]              @relation("TicketExecutor")
+  department      Department?           @relation(fields: [departmentId], references: [id])
   comments        TicketComment[]
   attachments     TicketAttachment[]
   statusChanges   TicketStatusHistory[]
@@ -59,6 +76,16 @@ model User {
   usedCodes       AdminActivationCode[] @relation("CodeUser")
 
   @@index([role, isActive])
+  @@index([departmentId, role, isActive])
+}
+
+model Department {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique @db.VarChar(200)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  staff     User[]
+  tickets   Ticket[]
 }
 
 model Branch {
@@ -69,31 +96,55 @@ model Branch {
   tickets   Ticket[]
 }
 
+model TicketCategory {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique @db.VarChar(120)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  tickets   Ticket[]
+}
+
 model Ticket {
   id              Int          @id @default(autoincrement())
   number          Int          @unique @default(autoincrement())
   userId          Int
   branchId        Int
+  categoryId      Int
   room            String       @db.VarChar(100)
   description     String       @db.VarChar(2000)
   status          TicketStatus @default(NEW)
   assignedAdminId Int?
+  departmentId    Int?
+  assignedManagerId Int?
+  assignedExecutorId Int?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
   acceptedAt      DateTime?
   resolvedAt      DateTime?
   closedAt        DateTime?
+  qualityRating   Int?
+  managerRating   Int?
+  dueAt           DateTime?
 
   user          User                  @relation("TicketAuthor", fields: [userId], references: [id])
   assignedAdmin User?                 @relation("TicketAssignee", fields: [assignedAdminId], references: [id])
+  department    Department?           @relation(fields: [departmentId], references: [id])
+  assignedManager User?               @relation("TicketManager", fields: [assignedManagerId], references: [id])
+  assignedExecutor User?              @relation("TicketExecutor", fields: [assignedExecutorId], references: [id])
   branch        Branch                @relation(fields: [branchId], references: [id])
+  category      TicketCategory        @relation(fields: [categoryId], references: [id])
   comments      TicketComment[]
   history       TicketStatusHistory[]
   attachments   TicketAttachment[]
 
   @@index([status, createdAt])
   @@index([assignedAdminId, status])
+  @@index([departmentId, status])
+  @@index([assignedManagerId, status])
+  @@index([assignedExecutorId, status])
+  @@index([dueAt, status])
   @@index([userId, status])
+  @@index([categoryId, createdAt])
 }
 
 model TicketAttachment {
@@ -103,12 +154,16 @@ model TicketAttachment {
   /// token изображения MAX: по нему картинка пересылается без хранения файла у нас
   token        String   @db.VarChar(500)
   photoId      BigInt?
+  kind         AttachmentKind @default(IMAGE)
+  fileName     String?  @db.VarChar(255)
+  fileSize     Int?
   createdAt    DateTime @default(now())
 
   ticket     Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   uploadedBy User   @relation(fields: [uploadedById], references: [id])
 
   @@index([ticketId])
+  @@index([ticketId, kind])
 }
 
 model TicketComment {

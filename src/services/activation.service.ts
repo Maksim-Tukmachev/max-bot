@@ -5,6 +5,7 @@ import { AuditAction, AuditEntity } from '../domain/enums';
 import { Permission } from '../domain/permissions';
 import { ActivationCodeRepository } from '../repositories/activation-code.repository';
 import { ConflictError } from '../utils/errors';
+import type { Logger } from '../utils/logger';
 import { inTransaction } from '../utils/prisma';
 import type { AuditService } from './audit.service';
 import type { PermissionService } from './permission.service';
@@ -20,6 +21,7 @@ export class ActivationService {
     private readonly codes: ActivationCodeRepository,
     private readonly audit: AuditService,
     private readonly permissions: PermissionService,
+    private readonly log: Logger,
   ) {}
 
   /** Создать одноразовый код для нового администратора (только superadmin). Код показывается один раз. */
@@ -34,6 +36,7 @@ export class ActivationService {
       entityType: AuditEntity.ActivationCode,
       metadata: { expiresAt: expiresAt.toISOString() },
     });
+    this.log.info({ event: 'admin.code_created', actorId: actor.id, expiresAt: expiresAt.toISOString() }, 'activation code created');
     return { code, expiresAt };
   }
 
@@ -62,8 +65,10 @@ export class ActivationService {
         entityType: AuditEntity.ActivationCode,
         metadata: { reason: 'invalid_or_expired_code' },
       });
+      this.log.warn({ event: 'admin.activation_failed', userId: user.id }, 'activation code rejected');
       throw new ConflictError('Код недействителен или истёк.');
     }
+    this.log.info({ event: 'admin.activated', userId: result.id }, 'admin activated');
     return result;
   }
 }

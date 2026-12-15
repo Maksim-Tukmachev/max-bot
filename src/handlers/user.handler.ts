@@ -1,12 +1,13 @@
 import { SessionState, type User } from '@prisma/client';
 import { LIMITS } from '../config/constants';
-import type { PhotoRef } from '../security/input';
+import type { FileRef, PhotoRef } from '../security/input';
 import { mainMenuKeyboard } from '../keyboards/menu.keyboard';
 import { ticketListKeyboard } from '../keyboards/list.keyboard';
 import { userTicketKeyboardFor } from '../keyboards/ticket-card.keyboard';
 import { MSG } from '../messages/common.messages';
 import { draftCard, userTicketCard } from '../messages/ticket.messages';
 import type { BranchRepository } from '../repositories/branch.repository';
+import type { CategoryRepository } from '../repositories/category.repository';
 import { cb, type UserListKind } from '../security/callback-data';
 import { descriptionSchema, parseInput, roomSchema } from '../security/input';
 import type { SessionService } from '../services/session.service';
@@ -23,6 +24,7 @@ export class UserHandler {
     private readonly tickets: TicketService,
     private readonly sessions: SessionService,
     private readonly branches: BranchRepository,
+    private readonly categories: CategoryRepository,
   ) {}
 
   menuScreen(user: User): Screen {
@@ -35,10 +37,23 @@ export class UserHandler {
   }
 
   async startCreate(user: User, res: Responder): Promise<void> {
-    const branches = await this.branches.listActive(this.prisma);
-    await this.sessions.set(user, SessionState.SELECT_BRANCH, {});
+    const categories = await this.categories.listActive(this.prisma);
+    await this.sessions.set(user, SessionState.SELECT_CATEGORY, {});
     await res.show({
-      text: MSG.pickBranch,
+      text: MSG.pickCategory,
+      keyboard: [...categories.map((c) => [{ text: c.name, payload: cb.userCategory(c.id) }]), CANCEL_ROW],
+    });
+  }
+
+  async selectCategory(user: User, categoryId: number, res: Responder): Promise<void> {
+    const session = await this.sessions.get(user);
+    if (session.state !== SessionState.SELECT_CATEGORY) return res.notify(MSG.invalidAction);
+    const category = await this.categories.findActiveById(this.prisma, categoryId);
+    if (!category) return res.notify(MSG.invalidAction);
+    const branches = await this.branches.listActive(this.prisma);
+    await this.sessions.set(user, SessionState.SELECT_BRANCH, { categoryId });
+    await res.show({
+      text: `Категория: ${category.name}\n\n${MSG.pickBranch}`,
       keyboard: [...branches.map((b) => [{ text: b.name, payload: cb.userBranch(b.id) }]), CANCEL_ROW],
     });
   }
@@ -47,12 +62,12 @@ export class UserHandler {
     const session = await this.sessions.get(user);
     if (session.state !== SessionState.SELECT_BRANCH) return res.notify(MSG.invalidAction);
     const branch = await this.branches.findActiveById(this.prisma, branchId);
-    if (!branch) return res.notify(MSG.invalidAction);
-    await this.sessions.set(user, SessionState.ENTER_ROOM, { branchId: branch.id });
+    if (!branch || !session.draft.categoryId) return res.notify(MSG.invalidAction);
+    await this.sessions.set(user, SessionState.ENTER_ROOM, { ...session.draft, branchId: branch.id });
     await res.show({ text: `Филиал: ${branch.name}\n\n${MSG.askRoom}`, keyboard: [CANCEL_ROW] });
   }
 
-  async onText(user: User, text: string, images: PhotoRef[], hasOtherMedia: boolean, res: Responder): Promise<boolean> {
+  async onText(user: User, text: string, images: PhotoRef[], files: FileRef[], hasOtherMedia: boolean, res: Responder): Promise<boolean> {
     const session = await this.sessions.get(user);
     if (session.state === SessionState.ENTER_ROOM) {
       const room = parseInput(roomSchema, text);
@@ -69,12 +84,18 @@ export class UserHandler {
       const fresh = images.filter((i) => !known.some((k) => k.token === i.token));
       const photos = [...known, ...fresh].slice(0, LIMITS.MAX_PHOTOS);
       const overflow = known.length + fresh.length > LIMITS.MAX_PHOTOS;
-      const draftWithPhotos = { ...session.draft, photos };
+      const knownFiles = session.draft.files ?? [];
+      const freshFiles = files.filter((f) => !knownFiles.some((k) => k.token === f.token));
+      const savedFiles = [...knownFiles, ...freshFiles].slice(0, LIMITS.MAX_FILES);
+      const fileOverflow = knownFiles.length + freshFiles.length > LIMITS.MAX_FILES;
+      const draftWithPhotos = { ...session.draft, photos, files: savedFiles };
       if (!text) {
         // Только фото (или неподдерживаемое вложение) — копим и просим описание.
         await this.sessions.set(user, SessionState.ENTER_DESCRIPTION, draftWithPhotos);
         const notes = [photos.length > 0 ? MSG.photoAdded(photos.length) : MSG.askDescription];
         if (overflow) notes.push(MSG.photoLimit);
+        if (savedFiles.length > 0) notes.push(MSG.fileAdded(savedFiles.length));
+        if (fileOverflow) notes.push(MSG.fileLimit);
         if (hasOtherMedia) notes.push(MSG.onlyImages);
         await res.show({ text: notes.join('\n'), keyboard: [CANCEL_ROW] });
         return true;
@@ -95,12 +116,13 @@ export class UserHandler {
   private async showConfirm(user: User, res: Responder): Promise<void> {
     const { draft } = await this.sessions.get(user);
     const branch = draft.branchId ? await this.branches.findActiveById(this.prisma, draft.branchId) : null;
-    if (!branch || !draft.room || !draft.description) {
+    const category = draft.categoryId ? await this.categories.findActiveById(this.prisma, draft.categoryId) : null;
+    if (!branch || !category || !draft.room || !draft.description) {
       await this.startCreate(user, res);
       return;
     }
     await res.show({
-      text: draftCard(branch.name, draft.room, draft.description, draft.photos?.length ?? 0),
+      text: draftCard(category.name, branch.name, draft.room, draft.description, draft.photos?.length ?? 0, draft.files?.length ?? 0),
       keyboard: [
         [{ text: '📨 Отправить', payload: cb.userSend }],
         [
@@ -113,13 +135,13 @@ export class UserHandler {
 
   async send(user: User, res: Responder): Promise<void> {
     const session = await this.sessions.get(user);
-    const { branchId, room, description, photos } = session.draft;
-    if (session.state !== SessionState.CONFIRM || !branchId || !room || !description) {
+    const { categoryId, branchId, room, description, photos, files } = session.draft;
+    if (session.state !== SessionState.CONFIRM || !categoryId || !branchId || !room || !description) {
       return res.notify(MSG.invalidAction);
     }
     // Атомарный захват черновика: повторное или параллельное нажатие «Отправить» не создаст вторую заявку.
     if (!(await this.sessions.claimConfirm(user))) return res.notify(MSG.invalidAction);
-    const ticket = await this.tickets.create(user, { branchId, room, description, photos });
+    const ticket = await this.tickets.create(user, { categoryId, branchId, room, description, photos, files });
     await res.show({ text: MSG.created(ticket.number), keyboard: [[{ text: '⬅️ В меню', payload: cb.menu }]] });
   }
 
@@ -156,13 +178,19 @@ export class UserHandler {
   }
 
   async showPhotos(user: User, number: number, res: Responder): Promise<void> {
-    const tokens = await this.tickets.photosFor(user, number);
-    if (tokens.length === 0) return res.notify(MSG.noPhotos);
+    const attachments = await this.tickets.attachmentsFor(user, number);
+    if (attachments.images.length === 0 && attachments.files.length === 0) return res.notify(MSG.noAttachments);
     await res.show({
-      text: `Фото к заявке #${number}`,
-      images: tokens,
+      text: `Вложения к заявке #${number}`,
+      images: attachments.images,
+      files: attachments.files,
       keyboard: [[{ text: '⬅️ К заявке', payload: cb.ticket(number) }]],
     });
+  }
+
+  async rate(user: User, number: number, rating: number, res: Responder): Promise<void> {
+    await this.tickets.rateQuality(user, number, rating);
+    await res.show({ text: `Спасибо! Оценка заявки #${number}: ${rating}/5`, keyboard: [[{ text: '⬅️ К заявке', payload: cb.ticket(number) }]] });
   }
 
   async startReply(user: User, number: number, res: Responder): Promise<void> {

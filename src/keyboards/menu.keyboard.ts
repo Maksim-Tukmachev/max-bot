@@ -33,6 +33,7 @@ export function mainMenuKeyboard(user: User): KeyboardDef {
       { text: '👥 Администраторы', payload: cb.superAdmins },
       { text: '🔑 Код активации', payload: cb.superCode },
     ]);
+    rows.push([{ text: '📜 Журнал действий', payload: cb.superAudit('a', 0) }]);
   }
   return rows;
 }

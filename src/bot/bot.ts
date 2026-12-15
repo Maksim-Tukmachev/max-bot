@@ -6,8 +6,10 @@ import type { UserRateLimiter } from '../middleware/user-rate-limit';
 import type { AuditService } from '../services/audit.service';
 import type { UserService } from '../services/user.service';
 import type { WebhookDedupeService } from '../services/webhook-dedupe.service';
-import type { PhotoRef } from '../security/input';
+import type { FileRef, PhotoRef } from '../security/input';
+import { LIMITS } from '../config/constants';
 import type { Screen } from '../types/messenger';
+import { addLogContext, runWithLogContext } from '../utils/log-context';
 import type { Logger } from '../utils/logger';
 import { screenAttachments } from './max-messenger';
 import type { UpdateRouter, Incoming } from './update-router';
@@ -61,7 +63,10 @@ function buildResponder(ctx: Context, isCallback: boolean): Responder {
   };
 }
 
-/** Подключает единый middleware: дедупликация → rate limit → пользователь → роутер. */
+export type UpdateOutcome = 'ok' | 'app_error' | 'error' | 'duplicate' | 'rate_limited' | 'inactive' | 'myid';
+const SLOW_UPDATE_MS = 3000;
+
+/** Подключает единый middleware: дедупликация → rate limit → пользователь → роутер. Каждое событие логируется с контекстом. */
 export function registerBot(bot: Bot, deps: BotDeps): void {
   const { router, users, dedupe, audit, limiter, log } = deps;
 
@@ -89,10 +94,16 @@ export function registerBot(bot: Bot, deps: BotDeps): void {
         const images: PhotoRef[] = attachments.flatMap((a) =>
           a.type === 'image' ? [{ token: a.payload.token, photoId: a.payload.photo_id }] : [],
         );
-        const hasOtherMedia = attachments.some((a) => a.type !== 'image' && a.type !== 'inline_keyboard');
-        if (!text && images.length === 0 && !hasOtherMedia) return;
+        const files: FileRef[] = attachments.flatMap((a) =>
+          a.type === 'file' && a.size <= LIMITS.MAX_FILE_SIZE_BYTES
+            ? [{ token: a.payload.token, fileName: a.filename, fileSize: a.size }]
+            : [],
+        );
+        const hasOtherMedia = attachments.some((a) => !['image', 'file', 'inline_keyboard'].includes(a.type))
+          || attachments.some((a) => a.type === 'file' && a.size > LIMITS.MAX_FILE_SIZE_BYTES);
+        if (!text && images.length === 0 && files.length === 0 && !hasOtherMedia) return;
         myIdText = text.toLowerCase() === '/myid';
-        build = (user) => ({ kind: 'text', user, text, images, hasOtherMedia });
+        build = (user) => ({ kind: 'text', user, text, images, files, hasOtherMedia });
         break;
       }
       case 'message_callback':
@@ -106,47 +117,64 @@ export function registerBot(bot: Bot, deps: BotDeps): void {
     }
 
     if (!maxUser || maxUser.is_bot) return;
-    log.info({ updateType: update.update_type, eventId }, 'update received');
+    const maxUserId = maxUser.user_id;
+    const updateType = update.update_type;
 
-    if (!(await dedupe.claim(eventId))) {
-      log.info({ eventId }, 'duplicate update skipped');
-      return;
-    }
+    // Весь дальнейший код (сервисы, репозитории, отправка) логирует с eventId/userId/ролью автоматически.
+    await runWithLogContext({ eventId, updateType }, async () => {
+      const started = Date.now();
+      let outcome: UpdateOutcome = 'ok';
+      try {
+        if (!(await dedupe.claim(eventId))) {
+          outcome = 'duplicate';
+          return;
+        }
+        const responder = buildResponder(ctx, isCallback);
 
-    try {
-      const responder = buildResponder(ctx, isCallback);
+        if (myIdText) {
+          outcome = 'myid';
+          await ctx.reply(MSG.myId(maxUserId, ctx.chatId ?? undefined));
+          return;
+        }
+        if (!limiter.allow(String(maxUserId))) {
+          outcome = 'rate_limited';
+          log.warn({ event: 'update.rate_limited', maxUserId }, 'rate limit exceeded');
+          await responder.notify(MSG.tooManyRequests);
+          return;
+        }
 
-      if (myIdText) {
-        await ctx.reply(MSG.myId(maxUser.user_id, ctx.chatId ?? undefined));
-        return;
+        const user = await users.touch(BigInt(maxUserId), displayNameOf(maxUser));
+        addLogContext({ userId: user.id, role: user.role });
+        if (!user.isActive) {
+          outcome = 'inactive';
+          log.warn({ event: 'access.denied', reason: 'inactive' }, 'inactive user denied');
+          await audit.recordStandalone({
+            actorId: user.id,
+            action: AuditAction.AccessDenied,
+            entityType: AuditEntity.User,
+            entityId: user.id,
+            metadata: { reason: 'inactive' },
+          });
+          await responder.notify(MSG.accessDisabled);
+          return;
+        }
+
+        const result = await router.handle(build(user), responder);
+        outcome = result.outcome;
+        if (result.deleteSourceMessage && update.update_type === 'message_created') {
+          await ctx.deleteMessage(update.message.body.mid).catch(() => undefined);
+        }
+      } catch (err) {
+        outcome = 'error';
+        // Обработка не дошла до результата — снимаем отметку, чтобы повторная доставка сработала.
+        await dedupe.release(eventId).catch(() => undefined);
+        log.error({ event: 'update.failed', err }, 'update processing failed');
+      } finally {
+        const durationMs = Date.now() - started;
+        const level = outcome === 'error' ? 'error' : outcome === 'ok' || outcome === 'myid' || outcome === 'duplicate' ? 'info' : 'warn';
+        log[level]({ event: 'update.processed', outcome, durationMs }, `${updateType} ${outcome}`);
+        if (durationMs > SLOW_UPDATE_MS) log.warn({ event: 'update.slow', durationMs }, 'slow update');
       }
-      if (!limiter.allow(String(maxUser.user_id))) {
-        await responder.notify(MSG.tooManyRequests);
-        return;
-      }
-
-      const user = await users.touch(BigInt(maxUser.user_id), displayNameOf(maxUser));
-      if (!user.isActive) {
-        await audit.recordStandalone({
-          actorId: user.id,
-          action: AuditAction.AccessDenied,
-          entityType: AuditEntity.User,
-          entityId: user.id,
-          metadata: { reason: 'inactive' },
-        });
-        await responder.notify(MSG.accessDisabled);
-        return;
-      }
-
-      const result = await router.handle(build(user), responder);
-      if (result.deleteSourceMessage && update.update_type === 'message_created') {
-        await ctx.deleteMessage(update.message.body.mid).catch(() => undefined);
-      }
-    } catch (err) {
-      // Обработка не дошла до результата — снимаем отметку, чтобы повторная доставка сработала.
-      await dedupe.release(eventId).catch(() => undefined);
-      log.error({ err, eventId }, 'update processing failed');
-    }
+    });
   });
-
 }

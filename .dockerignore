@@ -4,6 +4,7 @@ dist
 .env.*
 !.env.example
 backups
+logs
 certs
 tests
 docs

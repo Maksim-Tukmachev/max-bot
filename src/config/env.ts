@@ -9,6 +9,8 @@ const schema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    LOG_DIR: z.string().optional(),
+    LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     DATABASE_URL: z.string().min(1),
     MAX_BOT_TOKEN: z.string().min(10),
     MAX_MODE: z.nativeEnum(MaxMode).default(MaxMode.Polling),

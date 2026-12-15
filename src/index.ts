@@ -2,13 +2,18 @@ import { Bot } from '@maxhub/max-bot-api';
 import { buildApp } from './app';
 import { MaxMode, SHUTDOWN_TIMEOUT_MS, WEBHOOK_PATH } from './config/constants';
 import { loadEnv } from './config/env';
+import { REPORT_TZ } from './config/timezone';
 import { buildContainer, wireBot } from './container';
 import { MaxMessenger } from './bot/max-messenger';
-import { logger } from './utils/logger';
+import { closeLogger, logger } from './utils/logger';
 import { createPrisma } from './utils/prisma';
 
 async function main(): Promise<void> {
   const env = loadEnv();
+  logger.info(
+    { event: 'app.starting', node: process.version, pid: process.pid, mode: env.MAX_MODE, logLevel: env.LOG_LEVEL, logDir: env.LOG_DIR ?? null, timezone: REPORT_TZ },
+    'application starting',
+  );
   const prisma = createPrisma();
   await prisma.$connect();
 
@@ -20,7 +25,7 @@ async function main(): Promise<void> {
 
   if (env.SUPERADMIN_MAX_USER_ID) {
     const su = await container.users.ensureSuperadmin(BigInt(env.SUPERADMIN_MAX_USER_ID));
-    logger.info({ userId: su.id }, 'superadmin ensured');
+    logger.info({ event: 'superadmin.ready', userId: su.id }, 'superadmin ensured');
   } else {
     logger.warn('SUPERADMIN_MAX_USER_ID не задан: superadmin не назначен');
   }
@@ -37,7 +42,7 @@ async function main(): Promise<void> {
 
   const app = await buildApp({ prisma, log: logger, webhookCallback });
   await app.listen({ host: '0.0.0.0', port: env.PORT });
-  logger.info({ port: env.PORT, mode: env.MAX_MODE }, 'http server started');
+  logger.info({ event: 'http.started', port: env.PORT, mode: env.MAX_MODE }, 'http server started');
 
   if (env.MAX_MODE === MaxMode.Polling) {
     // start() сам снимает webhook-подписки и запускает long polling.
@@ -55,7 +60,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.info({ signal }, 'shutdown started');
+    logger.info({ event: 'app.shutdown', signal }, 'shutdown started');
     const force = setTimeout(() => {
       logger.error('shutdown timeout, forcing exit');
       process.exit(1);
@@ -66,7 +71,8 @@ async function main(): Promise<void> {
       bot.stopPolling();
       await app.close(); // перестаёт принимать новые запросы и ждёт активные
       await prisma.$disconnect();
-      logger.info('shutdown complete');
+      logger.info({ event: 'app.stopped' }, 'shutdown complete');
+      await closeLogger();
       process.exit(0);
     } catch (err) {
       logger.error({ err }, 'shutdown failed');
@@ -77,7 +83,17 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 }
 
+// Необработанные сбои фиксируем структурированно и завершаем процесс: Docker перезапустит контейнер.
+process.on('unhandledRejection', (reason) => {
+  logger.fatal({ event: 'process.unhandled_rejection', err: reason }, 'unhandled promise rejection');
+  setTimeout(() => process.exit(1), 200).unref();
+});
+process.on('uncaughtException', (err) => {
+  logger.fatal({ event: 'process.uncaught_exception', err }, 'uncaught exception');
+  setTimeout(() => process.exit(1), 200).unref();
+});
+
 main().catch((err: unknown) => {
-  logger.fatal({ err }, 'fatal startup error');
-  process.exit(1);
+  logger.fatal({ event: 'app.startup_failed', err }, 'fatal startup error');
+  setTimeout(() => process.exit(1), 200).unref();
 });

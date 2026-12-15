@@ -9,6 +9,7 @@ import { StatsHandler } from './handlers/stats.handler';
 import { SuperHandler } from './handlers/super.handler';
 import { StatsRepository } from './repositories/stats.repository';
 import { StatsService } from './services/stats.service';
+import { AuditViewService } from './services/audit-view.service';
 import { UserHandler } from './handlers/user.handler';
 import { UserRateLimiter } from './middleware/user-rate-limit';
 import { ActivationCodeRepository } from './repositories/activation-code.repository';
@@ -19,6 +20,8 @@ import { SessionRepository } from './repositories/session.repository';
 import { TicketHistoryRepository } from './repositories/ticket-history.repository';
 import { TicketRepository } from './repositories/ticket.repository';
 import { UserRepository } from './repositories/user.repository';
+import { DepartmentRepository } from './repositories/department.repository';
+import { CategoryRepository } from './repositories/category.repository';
 import { WebhookRepository } from './repositories/webhook.repository';
 import { ActivationService } from './services/activation.service';
 import { AdminTicketService } from './services/admin-ticket.service';
@@ -51,6 +54,7 @@ export interface Container {
 export function buildContainer(prisma: PrismaClient, messenger: Messenger, log: Logger): Container {
   const userRepo = new UserRepository();
   const branchRepo = new BranchRepository();
+  const categoryRepo = new CategoryRepository();
   const ticketRepo = new TicketRepository();
   const historyRepo = new TicketHistoryRepository();
   const commentRepo = new CommentRepository();
@@ -58,12 +62,12 @@ export function buildContainer(prisma: PrismaClient, messenger: Messenger, log: 
   const sessionRepo = new SessionRepository();
 
   const audit = new AuditService(prisma, auditRepo, log);
-  const permissions = new PermissionService(audit);
-  const users = new UserService(prisma, userRepo, audit, permissions);
+  const permissions = new PermissionService(audit, log);
+  const users = new UserService(prisma, userRepo, audit, permissions, log);
   const notifications = new NotificationService(messenger, users, log);
-  const tickets = new TicketService(prisma, ticketRepo, branchRepo, historyRepo, commentRepo, audit, permissions, notifications, log);
-  const adminTickets = new AdminTicketService(prisma, ticketRepo, userRepo, historyRepo, commentRepo, audit, permissions, notifications, log);
-  const activation = new ActivationService(prisma, new ActivationCodeRepository(), audit, permissions);
+  const tickets = new TicketService(prisma, ticketRepo, branchRepo, categoryRepo, historyRepo, commentRepo, audit, permissions, notifications, log);
+  const adminTickets = new AdminTicketService(prisma, ticketRepo, userRepo, new DepartmentRepository(), historyRepo, commentRepo, audit, permissions, notifications, log);
+  const activation = new ActivationService(prisma, new ActivationCodeRepository(), audit, permissions, log);
   const sessions = new SessionService(prisma, sessionRepo);
   const dedupe = new WebhookDedupeService(prisma, new WebhookRepository());
   const limiter = new UserRateLimiter(LIMITS.USER_ACTIONS_PER_MINUTE);
@@ -71,9 +75,9 @@ export function buildContainer(prisma: PrismaClient, messenger: Messenger, log: 
   const stats = new StatsService(prisma, new StatsRepository(), permissions);
 
   const router = new UpdateRouter(
-    new UserHandler(prisma, tickets, sessions, branchRepo),
+    new UserHandler(prisma, tickets, sessions, branchRepo, categoryRepo),
     new AdminHandler(adminTickets, sessions, users),
-    new SuperHandler(users, activation),
+    new SuperHandler(users, activation, new AuditViewService(prisma, auditRepo, permissions)),
     new StatsHandler(stats),
     new ArchiveHandler(prisma, adminTickets, sessions, branchRepo),
     sessions,

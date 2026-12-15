@@ -18,7 +18,8 @@ export class NotificationService {
 
   private async send(to: User, screen: Screen, ticketId?: number): Promise<void> {
     const ok = await this.messenger.sendToUser(to.maxUserId, screen);
-    if (!ok) this.log.error({ ticketId, userId: to.id }, 'notification delivery failed');
+    if (!ok) this.log.error({ event: 'notification.failed', ticketId, recipientId: to.id }, 'notification delivery failed');
+    else this.log.debug({ event: 'notification.sent', ticketId, recipientId: to.id }, 'notification sent');
   }
 
   /** Все активные администраторы получают уведомление о новой заявке. */
@@ -69,6 +70,14 @@ export class NotificationService {
         text: `🔁 Вам передана заявка #${ticket.number} (от ${from.displayName})\n\n${adminTicketCard(ticket)}`,
         keyboard: adminTicketKeyboardFor(ticket, to),
       },
+      ticket.id,
+    );
+  }
+
+  async notifyWorkflowAssignment(ticket: TicketWithRelations, to: User, title: string): Promise<void> {
+    await this.send(
+      to,
+      { text: `${title}\n\n${adminTicketCard(ticket)}`, keyboard: adminTicketKeyboardFor(ticket, to) },
       ticket.id,
     );
   }
