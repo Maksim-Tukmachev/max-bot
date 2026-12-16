@@ -6,23 +6,26 @@
 
 ```text
 systemd
-  ├─ max-helpdesk-db.service
+  ├─ max-helpdesk-v2-db.service
   │    └─ Podman: PostgreSQL 16 + постоянный volume
-  └─ max-helpdesk-app.service
+  └─ max-helpdesk-v2-app.service
        └─ Podman: бот + миграции + seed + polling MAX
 ```
 
 - сервисы автоматически стартуют после перезагрузки;
 - при падении контейнер перезапускается;
 - при временном отказе MAX polling переподключается внутри приложения;
-- база хранится в named volume `max-helpdesk-pgdata` и не удаляется при обновлении;
-- наружу не публикуется ни PostgreSQL, ни приложение; health доступен только на `127.0.0.1:3000`;
+- база хранится в named volume `max-helpdesk-v2-pgdata` и не удаляется при обновлении;
+- наружу не публикуется ни PostgreSQL, ни приложение; health доступен только на `127.0.0.1:3100`;
 - для polling домен, Nginx и входящие порты не нужны.
+
+Развёртывание полностью изолировано от прежней версии: используются отдельные каталог, контейнеры, образ, сеть, службы, volume и health-порт. Скрипты не останавливают, не перезапускают и не изменяют старый экземпляр в `/opt/max-helpdesk`.
+
+> Два процесса не должны одновременно использовать один `MAX_BOT_TOKEN` в режиме polling. Для параллельной проверки используйте отдельный токен. Если токен остаётся прежним, старый бот нужно остановить вручную — установщик намеренно этого не делает.
 
 ## 2. Установка пакетов
 
 ```bash
-sudo dnf update -y
 sudo dnf install -y podman git rsync openssl curl
 
 podman --version
@@ -37,9 +40,9 @@ sudo podman info
 sudo mkdir -p /srv
 cd /srv
 sudo git clone --branch codex/hospital-ticket-architecture \
-  https://github.com/Maksim-Tukmachev/max-bot.git max-helpdesk-src
-sudo chown -R "$USER":"$USER" /srv/max-helpdesk-src
-cd /srv/max-helpdesk-src
+  https://github.com/Maksim-Tukmachev/max-bot.git max-helpdesk-v2-src
+sudo chown -R "$USER":"$USER" /srv/max-helpdesk-v2-src
+cd /srv/max-helpdesk-v2-src
 ```
 
 ## 4. Настройка `.env`
@@ -83,15 +86,15 @@ SUPERADMIN_MAX_USER_ID=ВАШ_ЧИСЛОВОЙ_MAX_ID
 ## 5. Установка и первый запуск
 
 ```bash
-cd /srv/max-helpdesk-src
+cd /srv/max-helpdesk-v2-src
 sudo ./deploy/podman/install.sh
 ```
 
 Скрипт:
 
-1. копирует приложение в `/opt/max-helpdesk`;
-2. создаёт сеть `max-helpdesk-net`;
-3. создаёт volume `max-helpdesk-pgdata`;
+1. копирует приложение в `/opt/max-helpdesk-v2`;
+2. создаёт сеть `max-helpdesk-v2-net`;
+3. создаёт volume `max-helpdesk-v2-pgdata`;
 4. скачивает PostgreSQL и Node.js;
 5. собирает локальный образ приложения;
 6. устанавливает и включает systemd-службы;
@@ -100,13 +103,13 @@ sudo ./deploy/podman/install.sh
 ## 6. Проверка
 
 ```bash
-sudo systemctl status max-helpdesk-db.service --no-pager
-sudo systemctl status max-helpdesk-app.service --no-pager
+sudo systemctl status max-helpdesk-v2-db.service --no-pager
+sudo systemctl status max-helpdesk-v2-app.service --no-pager
 
-curl --fail http://127.0.0.1:3000/health
+curl --fail http://127.0.0.1:3100/health
 # ожидается: {"status":"ok"}
 
-sudo journalctl -u max-helpdesk-app.service -n 100 --no-pager
+sudo journalctl -u max-helpdesk-v2-app.service -n 100 --no-pager
 sudo podman ps
 ```
 
@@ -116,26 +119,26 @@ sudo podman ps
 
 ```bash
 # логи бота в реальном времени
-sudo journalctl -u max-helpdesk-app.service -f
+sudo journalctl -u max-helpdesk-v2-app.service -f
 
 # перезапуск только бота
-sudo systemctl restart max-helpdesk-app.service
+sudo systemctl restart max-helpdesk-v2-app.service
 
 # перезапуск всего комплекса
-sudo systemctl restart max-helpdesk-db.service
-sudo systemctl restart max-helpdesk-app.service
+sudo systemctl restart max-helpdesk-v2-db.service
+sudo systemctl restart max-helpdesk-v2-app.service
 
 # остановка
-sudo systemctl stop max-helpdesk-app.service max-helpdesk-db.service
+sudo systemctl stop max-helpdesk-v2-app.service max-helpdesk-v2-db.service
 
 # запуск
-sudo systemctl start max-helpdesk-db.service max-helpdesk-app.service
+sudo systemctl start max-helpdesk-v2-db.service max-helpdesk-v2-app.service
 ```
 
 ## 8. Обновление
 
 ```bash
-cd /srv/max-helpdesk-src
+cd /srv/max-helpdesk-v2-src
 git fetch origin
 git switch codex/hospital-ticket-architecture
 git pull --ff-only origin codex/hospital-ticket-architecture
@@ -147,20 +150,20 @@ sudo ./deploy/podman/install.sh
 ## 9. Резервное копирование
 
 ```bash
-cd /opt/max-helpdesk
+cd /opt/max-helpdesk-v2
 sudo ./scripts/podman-backup.sh
 ```
 
-Файл появится в `/opt/max-helpdesk/backups/`.
+Файл появится в `/opt/max-helpdesk-v2/backups/`.
 
 Восстановление выполняйте только при остановленном боте:
 
 ```bash
-sudo systemctl stop max-helpdesk-app.service
-gzip -dc /opt/max-helpdesk/backups/max_helpdesk_YYYYMMDD_HHMMSS.sql.gz | \
-  sudo podman exec -i max-helpdesk-db sh -lc \
+sudo systemctl stop max-helpdesk-v2-app.service
+gzip -dc /opt/max-helpdesk-v2/backups/max_helpdesk_v2_YYYYMMDD_HHMMSS.sql.gz | \
+  sudo podman exec -i max-helpdesk-v2-db sh -lc \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-sudo systemctl start max-helpdesk-app.service
+sudo systemctl start max-helpdesk-v2-app.service
 ```
 
 ## 10. Диагностика
@@ -168,9 +171,9 @@ sudo systemctl start max-helpdesk-app.service
 ### Бот не отвечает
 
 ```bash
-sudo systemctl status max-helpdesk-app.service --no-pager
-sudo journalctl -u max-helpdesk-app.service -n 200 --no-pager
-curl --fail http://127.0.0.1:3000/health
+sudo systemctl status max-helpdesk-v2-app.service --no-pager
+sudo journalctl -u max-helpdesk-v2-app.service -n 200 --no-pager
+curl --fail http://127.0.0.1:3100/health
 curl -Iv --connect-timeout 10 https://platform-api2.max.ru
 ```
 
@@ -179,15 +182,15 @@ curl -Iv --connect-timeout 10 https://platform-api2.max.ru
 ### База недоступна
 
 ```bash
-sudo systemctl status max-helpdesk-db.service --no-pager
-sudo podman logs max-helpdesk-db
-sudo podman volume inspect max-helpdesk-pgdata
+sudo systemctl status max-helpdesk-v2-db.service --no-pager
+sudo podman logs max-helpdesk-v2-db
+sudo podman volume inspect max-helpdesk-v2-pgdata
 ```
 
 ### После изменения `.env`
 
 ```bash
-cd /srv/max-helpdesk-src
+cd /srv/max-helpdesk-v2-src
 sudo ./deploy/podman/install.sh
 ```
 
@@ -196,12 +199,12 @@ sudo ./deploy/podman/install.sh
 ## 11. Удаление приложения
 
 ```bash
-cd /srv/max-helpdesk-src
+cd /srv/max-helpdesk-v2-src
 sudo ./deploy/podman/uninstall.sh
 ```
 
-Скрипт сохраняет volume базы. Для безвозвратного удаления данных требуется отдельная явная команда:
+Скрипт удаляет только V2-службы и V2-контейнеры, сохраняя V2-volume базы. Старая версия не затрагивается. Для безвозвратного удаления данных V2 требуется отдельная явная команда:
 
 ```bash
-sudo podman volume rm max-helpdesk-pgdata
+sudo podman volume rm max-helpdesk-v2-pgdata
 ```
