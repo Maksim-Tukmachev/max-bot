@@ -1,0 +1,17 @@
+[Unit]
+Description=MAX Helpdesk Bot (Podman)
+Requires=max-helpdesk-db.service
+After=network-online.target max-helpdesk-db.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=10
+TimeoutStartSec=180
+ExecStartPre=-/usr/bin/podman rm -f max-helpdesk-app
+ExecStart=/usr/bin/podman run --name max-helpdesk-app --network max-helpdesk-net --env-file /opt/max-helpdesk/.env --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m --cap-drop ALL --security-opt no-new-privileges=true --publish 127.0.0.1:3000:3000 --volume /opt/max-helpdesk/certs/Russian_Trusted_CA.pem:/etc/ssl/extra/Russian_Trusted_CA.pem:ro,Z --volume /opt/max-helpdesk/logs:/var/log/helpdesk:Z --env NODE_EXTRA_CA_CERTS=/etc/ssl/extra/Russian_Trusted_CA.pem --env LOG_DIR=/var/log/helpdesk localhost/max-helpdesk:latest
+ExecStop=/usr/bin/podman stop --time 30 max-helpdesk-app
+ExecStopPost=-/usr/bin/podman rm -f max-helpdesk-app
+
+[Install]
+WantedBy=multi-user.target

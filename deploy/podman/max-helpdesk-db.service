@@ -1,0 +1,17 @@
+[Unit]
+Description=MAX Helpdesk PostgreSQL (Podman)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+TimeoutStartSec=180
+ExecStartPre=-/usr/bin/podman rm -f max-helpdesk-db
+ExecStart=/usr/bin/podman run --name max-helpdesk-db --network max-helpdesk-net --network-alias db --env-file /opt/max-helpdesk/.env --volume max-helpdesk-pgdata:/var/lib/postgresql/data:Z --health-cmd "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5 docker.io/library/postgres:16-alpine
+ExecStop=/usr/bin/podman stop --time 30 max-helpdesk-db
+ExecStopPost=-/usr/bin/podman rm -f max-helpdesk-db
+
+[Install]
+WantedBy=multi-user.target

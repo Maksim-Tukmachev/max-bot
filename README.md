@@ -22,6 +22,8 @@
 
 Полная текстовая схема ролей, маршрута и отчётности: [`docs/TEXT_WORKFLOW.md`](docs/TEXT_WORKFLOW.md).
 
+Production-развёртывание на РЕД ОС с Podman и systemd: [`docs/DEPLOY_REDOS_PODMAN.md`](docs/DEPLOY_REDOS_PODMAN.md).
+
 ### Быстрый локальный запуск
 
 После заполнения `.env` и запуска Docker Desktop:
