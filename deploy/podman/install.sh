@@ -38,7 +38,7 @@ install -m 0600 "$project_dir/.env" "$install_dir/.env"
 podman network exists "$network" || podman network create "$network"
 podman volume exists "$volume" || podman volume create "$volume"
 podman pull docker.io/library/postgres:16-alpine
-podman pull docker.io/library/node:22-bookworm-slim
+podman pull docker.io/library/node:22-bookworm
 podman build --pull=never --target production -t "$image" "$install_dir"
 
 install -m 0644 "$install_dir/deploy/podman/max-helpdesk-v2-db.service" "/etc/systemd/system/$db_service"
