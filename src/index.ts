@@ -44,11 +44,27 @@ async function main(): Promise<void> {
   await app.listen({ host: '0.0.0.0', port: env.PORT });
   logger.info({ event: 'http.started', port: env.PORT, mode: env.MAX_MODE }, 'http server started');
 
+  let shuttingDown = false;
+
   if (env.MAX_MODE === MaxMode.Polling) {
-    // start() сам снимает webhook-подписки и запускает long polling.
-    void bot
-      .start({ mode: 'polling', options: { allowedUpdates: ['bot_started', 'message_created', 'message_callback'] } })
-      .catch((err: unknown) => logger.fatal({ err }, 'polling failed'));
+    // Временный сетевой сбой не должен навсегда «гасить» бота.
+    void (async () => {
+      let attempt = 0;
+      while (!shuttingDown) {
+        try {
+          await bot.start({ mode: 'polling', options: { allowedUpdates: ['bot_started', 'message_created', 'message_callback'] } });
+          attempt = 0;
+          if (!shuttingDown) throw new Error('polling stopped unexpectedly');
+        } catch (err) {
+          if (shuttingDown) break;
+          attempt += 1;
+          const retryMs = Math.min(30_000, 2_000 * attempt);
+          logger.error({ event: 'polling.failed', err, attempt, retryMs }, 'polling failed; retry scheduled');
+          bot.stopPolling();
+          await new Promise((resolve) => setTimeout(resolve, retryMs));
+        }
+      }
+    })();
   }
 
   const maintenance = setInterval(() => {
@@ -56,7 +72,6 @@ async function main(): Promise<void> {
     container.dedupe.cleanup().catch((err: unknown) => logger.error({ err }, 'webhook cleanup failed'));
   }, 3_600_000);
 
-  let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
