@@ -30,6 +30,7 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node prisma ./prisma
 COPY --chown=node:node scripts/container-entrypoint.sh ./scripts/container-entrypoint.sh
 COPY --chown=node:node package.json ./
+RUN chmod 0755 ./scripts/container-entrypoint.sh
 USER node
 EXPOSE 3000
-ENTRYPOINT ["./scripts/container-entrypoint.sh"]
+ENTRYPOINT ["/bin/sh", "./scripts/container-entrypoint.sh"]

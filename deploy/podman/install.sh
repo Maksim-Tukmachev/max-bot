@@ -20,6 +20,7 @@ image=localhost/$instance:latest
 
 command -v podman >/dev/null || { echo "podman is not installed" >&2; exit 1; }
 command -v rsync >/dev/null || { echo "rsync is not installed" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl is not installed" >&2; exit 1; }
 [[ -f "$project_dir/.env" ]] || { echo "Create and fill $project_dir/.env first" >&2; exit 1; }
 
 current_step="[1/6] validating configuration"
@@ -66,6 +67,21 @@ current_step="[6/6] starting V2 database and bot"
 echo "$current_step"
 systemctl restart "$db_service"
 systemctl restart "$app_service"
+
+healthy=false
+for ((attempt = 1; attempt <= 60; attempt++)); do
+  if curl --fail --silent --max-time 3 http://127.0.0.1:3100/health >/dev/null 2>&1; then
+    healthy=true
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$healthy" != true ]]; then
+  echo "V2 bot did not become healthy. Recent service logs:" >&2
+  journalctl -u "$app_service" -n 80 --no-pager >&2 || true
+  false
+fi
 
 echo
 echo "Deployment of $instance complete. Existing legacy deployment was not changed."
