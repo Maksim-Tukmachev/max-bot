@@ -1,6 +1,6 @@
 [Unit]
 Description=MAX Helpdesk V2 Bot (Podman)
-Requires=max-helpdesk-v2-db.service
+BindsTo=max-helpdesk-v2-db.service
 After=network-online.target max-helpdesk-v2-db.service
 
 [Service]

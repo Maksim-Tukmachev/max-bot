@@ -42,6 +42,12 @@ rsync -a --delete \
   --exclude .git --exclude .env --exclude node_modules --exclude dist --exclude logs/ \
   "$project_dir/" "$install_dir/"
 install -m 0600 "$project_dir/.env" "$install_dir/.env"
+if ! grep -q '@db:5432' "$install_dir/.env"; then
+  echo "DATABASE_URL must contain @db:5432" >&2
+  exit 1
+fi
+sed 's/@db:5432/@127.0.0.1:5432/' "$install_dir/.env" > "$install_dir/.env.app"
+chmod 0600 "$install_dir/.env.app"
 chmod 0755 "$install_dir/deploy/podman/run-app.sh"
 
 current_step="[3/6] preparing isolated Podman resources"
@@ -66,6 +72,7 @@ systemctl enable "$db_service" "$app_service"
 
 current_step="[6/6] starting V2 database and bot"
 echo "$current_step"
+systemctl stop "$app_service" 2>/dev/null || true
 systemctl restart "$db_service"
 
 db_healthy=false

@@ -9,7 +9,7 @@ Restart=always
 RestartSec=5
 TimeoutStartSec=180
 ExecStartPre=-/usr/bin/podman rm -f max-helpdesk-v2-db
-ExecStart=/usr/bin/podman run --name max-helpdesk-v2-db --network max-helpdesk-v2-net --network-alias db --env-file /opt/max-helpdesk-v2/.env --volume max-helpdesk-v2-pgdata:/var/lib/postgresql/data:Z --health-cmd "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5 docker.io/library/postgres:16-alpine
+ExecStart=/usr/bin/podman run --name max-helpdesk-v2-db --network max-helpdesk-v2-net --network-alias db --env-file /opt/max-helpdesk-v2/.env --publish 127.0.0.1:3100:3000 --volume max-helpdesk-v2-pgdata:/var/lib/postgresql/data:Z --health-cmd "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5 docker.io/library/postgres:16-alpine
 ExecStop=/usr/bin/podman stop --time 30 max-helpdesk-v2-db
 ExecStopPost=-/usr/bin/podman rm -f max-helpdesk-v2-db
 
