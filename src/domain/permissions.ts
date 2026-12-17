@@ -46,6 +46,7 @@ const MANAGER_PERMISSIONS: readonly Permission[] = [
   Permission.AssignExecutor,
   Permission.ReviewTicket,
   Permission.ManageStaff,
+  Permission.RouteTicket,
 ];
 
 const EXECUTOR_PERMISSIONS: readonly Permission[] = [

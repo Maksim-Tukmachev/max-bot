@@ -39,16 +39,23 @@ export class NotificationService {
   }
 
   async notifyDepartmentManagers(ticket: TicketWithRelations): Promise<void> {
-    if (!ticket.departmentId) return;
-    const managers = await this.users.listDepartmentManagers(ticket.departmentId);
-    if (managers.length === 0) {
+    const participating = ticket.participatingDepartments.length
+      ? ticket.participatingDepartments
+      : ticket.departmentId && ticket.department ? [{ departmentId: ticket.departmentId, department: ticket.department }] : [];
+    const recipients = new Map<number, User>();
+    const missing: string[] = [];
+    for (const item of participating) {
+      const managers = await this.users.listDepartmentManagers(item.departmentId, ticket.branchId);
+      if (managers.length === 0) missing.push(item.department.name);
+      for (const manager of managers) recipients.set(manager.id, manager);
+    }
+    if (missing.length > 0) {
       const controllers = await this.users.listActiveAdmins();
       for (const controller of controllers) {
-        await this.send(controller, { text: `⚠️ В подразделении «${ticket.department?.name ?? 'неизвестно'}» нет руководителя. Заявка #${ticket.number} остаётся без назначения.\n\n${adminTicketCard(ticket)}`, keyboard: adminTicketKeyboardFor(ticket, controller) }, ticket.id);
+        await this.send(controller, { text: `⚠️ Нет руководителя: ${missing.join(', ')}. Заявка #${ticket.number} остаётся без назначения в этих подразделениях.\n\n${adminTicketCard(ticket)}`, keyboard: adminTicketKeyboardFor(ticket, controller) }, ticket.id);
       }
-      return;
     }
-    for (const manager of managers) {
+    for (const manager of recipients.values()) {
       await this.send(manager, {
         text: `🆕 Новая заявка вашего подразделения\n\n${adminTicketCard(ticket)}`,
         keyboard: adminTicketKeyboardFor(ticket, manager),

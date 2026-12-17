@@ -34,6 +34,7 @@ export type FileRef = z.infer<typeof fileSchema>;
 export const draftSchema = z.object({
   categoryId: z.number().int().optional(),
   branchId: z.number().int().optional(),
+  departmentIds: z.array(z.number().int()).max(20).optional(),
   room: z.string().max(LIMITS.ROOM_MAX).optional(),
   description: z.string().max(LIMITS.DESCRIPTION_MAX).optional(),
   ticketNumber: z.number().int().optional(),
@@ -45,6 +46,7 @@ export const draftSchema = z.object({
   files: z.array(fileSchema).max(LIMITS.MAX_FILES).optional(),
   staffRole: z.enum(['MANAGER', 'EXECUTOR']).optional(),
   staffDepartmentId: z.number().int().optional(),
+  staffBranchId: z.number().int().optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
 

@@ -7,6 +7,8 @@ describe('parseCallback', () => {
     expect(parseCallback(cb.menu)).toEqual({ type: 'menu' });
     expect(parseCallback(cb.userBranch(3))).toEqual({ type: 'user_branch', branchId: 3 });
     expect(parseCallback(cb.userCategory(4))).toEqual({ type: 'user_category', categoryId: 4 });
+    expect(parseCallback(cb.userDepartment(5))).toEqual({ type: 'user_department', departmentId: 5 });
+    expect(parseCallback(cb.userDepartmentsDone)).toEqual({ type: 'user_departments_done' });
     expect(parseCallback(cb.userList('closed', 2))).toEqual({ type: 'user_list', kind: 'closed', page: 2 });
     expect(parseCallback(cb.ticketPhotos(15))).toEqual({ type: 'ticket_photos', number: 15 });
     expect(parseCallback(cb.ticketRate(15, 5))).toEqual({ type: 'ticket_rate', number: 15, rating: 5 });
@@ -24,6 +26,7 @@ describe('parseCallback', () => {
     expect(parseCallback(cb.superManage)).toEqual({ type: 'super_manage' });
     expect(parseCallback(cb.superStaffRole('MANAGER'))).toEqual({ type: 'super_staff_role', role: 'MANAGER' });
     expect(parseCallback(cb.superStaffDepartment('EXECUTOR', 3))).toEqual({ type: 'super_staff_department', role: 'EXECUTOR', departmentId: 3 });
+    expect(parseCallback(cb.superStaffBranch('MANAGER', 3, 2))).toEqual({ type: 'super_staff_branch', role: 'MANAGER', departmentId: 3, branchId: 2 });
   });
 
   it('отвергает мусор, лишние сегменты, отрицательные и нечисловые значения', () => {

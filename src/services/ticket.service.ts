@@ -19,6 +19,7 @@ import type { Logger } from '../utils/logger';
 export interface TicketDraft {
   /** Optional only for backwards-compatible service callers; UI always requires a category. */
   categoryId?: number;
+  departmentIds?: readonly number[];
   branchId: number;
   room: string;
   description: string;
@@ -61,6 +62,14 @@ export class TicketService {
       ? await this.categories.findActiveById(this.prisma, draft.categoryId)
       : (await this.categories.listActive(this.prisma))[0] ?? null;
     if (!category) throw new ValidationError('Выбранная категория недоступна.');
+    const requestedDepartmentIds = [...new Set(draft.departmentIds?.length ? draft.departmentIds : [category.departmentId])];
+    const availableDepartments = await this.prisma.department.findMany({
+      where: { id: { in: requestedDepartmentIds }, isActive: true, branches: { some: { branchId: branch.id, isActive: true } } },
+      select: { id: true },
+    });
+    if (availableDepartments.length !== requestedDepartmentIds.length) throw new ValidationError('Одно из выбранных подразделений недоступно на этой площадке.');
+    const primaryDepartmentId = requestedDepartmentIds.includes(category.departmentId) ? category.departmentId : requestedDepartmentIds[0];
+    if (!primaryDepartmentId) throw new ValidationError('Выберите хотя бы одно подразделение.');
     const photos = (draft.photos ?? []).slice(0, LIMITS.MAX_PHOTOS);
     const files = (draft.files ?? []).filter((f) => f.fileSize <= LIMITS.MAX_FILE_SIZE_BYTES).slice(0, LIMITS.MAX_FILES);
     const ticket = await inTransaction(this.prisma, async (tx) => {
@@ -77,9 +86,10 @@ export class TicketService {
         branchId: branch.id,
         room: room.value,
         description: description.value,
-        departmentId: category.departmentId,
+        departmentId: primaryDepartmentId,
         status: TicketStatus.DISTRIBUTION,
       });
+      await this.tickets.addParticipatingDepartments(tx, created.id, branch.id, requestedDepartmentIds, primaryDepartmentId);
       await this.tickets.addAttachments(tx, created.id, user.id, photos, files);
       await this.history.add(tx, created.id, null, TicketStatus.DISTRIBUTION, user.id);
       await this.audit.record(tx, {
@@ -87,7 +97,7 @@ export class TicketService {
         action: AuditAction.TicketCreated,
         entityType: AuditEntity.Ticket,
         entityId: created.id,
-        metadata: { number: created.number, branchId: branch.id, categoryId: category.id, photos: photos.length, files: files.length },
+        metadata: { number: created.number, branchId: branch.id, categoryId: category.id, departmentIds: requestedDepartmentIds, photos: photos.length, files: files.length },
       });
       return created;
     });

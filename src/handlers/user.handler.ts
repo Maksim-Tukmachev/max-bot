@@ -8,6 +8,7 @@ import { MSG } from '../messages/common.messages';
 import { draftCard, userTicketCard } from '../messages/ticket.messages';
 import type { BranchRepository } from '../repositories/branch.repository';
 import type { CategoryRepository } from '../repositories/category.repository';
+import type { DepartmentRepository } from '../repositories/department.repository';
 import { cb, type UserListKind } from '../security/callback-data';
 import { descriptionSchema, parseInput, roomSchema } from '../security/input';
 import type { SessionService } from '../services/session.service';
@@ -25,6 +26,7 @@ export class UserHandler {
     private readonly sessions: SessionService,
     private readonly branches: BranchRepository,
     private readonly categories: CategoryRepository,
+    private readonly departments: DepartmentRepository,
   ) {}
 
   menuScreen(user: User): Screen {
@@ -63,8 +65,45 @@ export class UserHandler {
     if (session.state !== SessionState.SELECT_BRANCH) return res.notify(MSG.invalidAction);
     const branch = await this.branches.findActiveById(this.prisma, branchId);
     if (!branch || !session.draft.categoryId) return res.notify(MSG.invalidAction);
-    await this.sessions.set(user, SessionState.ENTER_ROOM, { ...session.draft, branchId: branch.id });
-    await res.show({ text: `Филиал: ${branch.name}\n\n${MSG.askRoom}`, keyboard: [CANCEL_ROW] });
+    const category = await this.categories.findActiveById(this.prisma, session.draft.categoryId);
+    const available = await this.departments.listActiveForBranch(this.prisma, branch.id);
+    const selected = category && available.some((d) => d.id === category.departmentId) ? [category.departmentId] : [];
+    await this.sessions.set(user, SessionState.SELECT_DEPARTMENTS, { ...session.draft, branchId: branch.id, departmentIds: selected });
+    await this.showDepartmentPicker(user, res);
+  }
+
+  private async showDepartmentPicker(user: User, res: Responder): Promise<void> {
+    const session = await this.sessions.get(user);
+    if (session.state !== SessionState.SELECT_DEPARTMENTS || !session.draft.branchId) return res.notify(MSG.invalidAction);
+    const departments = await this.departments.listActiveForBranch(this.prisma, session.draft.branchId);
+    const selected = new Set(session.draft.departmentIds ?? []);
+    await res.show({
+      text: 'Выберите одно или несколько подразделений, которые должны участвовать в решении заявки:',
+      keyboard: [
+        ...departments.map((d) => [{ text: `${selected.has(d.id) ? '✅' : '◻️'} ${d.name}`, payload: cb.userDepartment(d.id) }]),
+        [{ text: `Продолжить (${selected.size})`, payload: cb.userDepartmentsDone }],
+        CANCEL_ROW,
+      ],
+    });
+  }
+
+  async toggleDepartment(user: User, departmentId: number, res: Responder): Promise<void> {
+    const session = await this.sessions.get(user);
+    if (session.state !== SessionState.SELECT_DEPARTMENTS || !session.draft.branchId) return res.notify(MSG.invalidAction);
+    if (!(await this.departments.isAvailableAtBranch(this.prisma, departmentId, session.draft.branchId))) return res.notify(MSG.invalidAction);
+    const selected = new Set(session.draft.departmentIds ?? []);
+    if (selected.has(departmentId)) selected.delete(departmentId); else selected.add(departmentId);
+    await this.sessions.set(user, SessionState.SELECT_DEPARTMENTS, { ...session.draft, departmentIds: [...selected] });
+    await this.showDepartmentPicker(user, res);
+  }
+
+  async confirmDepartments(user: User, res: Responder): Promise<void> {
+    const session = await this.sessions.get(user);
+    if (session.state !== SessionState.SELECT_DEPARTMENTS || !session.draft.branchId) return res.notify(MSG.invalidAction);
+    if (!session.draft.departmentIds?.length) return res.notify('Выберите хотя бы одно подразделение.');
+    const branch = await this.branches.findActiveById(this.prisma, session.draft.branchId);
+    await this.sessions.set(user, SessionState.ENTER_ROOM, session.draft);
+    await res.show({ text: `Филиал: ${branch?.name ?? ''}\n\n${MSG.askRoom}`, keyboard: [CANCEL_ROW] });
   }
 
   async onText(user: User, text: string, images: PhotoRef[], files: FileRef[], hasOtherMedia: boolean, res: Responder): Promise<boolean> {
@@ -117,12 +156,15 @@ export class UserHandler {
     const { draft } = await this.sessions.get(user);
     const branch = draft.branchId ? await this.branches.findActiveById(this.prisma, draft.branchId) : null;
     const category = draft.categoryId ? await this.categories.findActiveById(this.prisma, draft.categoryId) : null;
-    if (!branch || !category || !draft.room || !draft.description) {
+    const departments = draft.departmentIds?.length
+      ? await this.prisma.department.findMany({ where: { id: { in: draft.departmentIds } }, orderBy: { sortOrder: 'asc' } })
+      : [];
+    if (!branch || !category || !draft.room || !draft.description || departments.length === 0) {
       await this.startCreate(user, res);
       return;
     }
     await res.show({
-      text: draftCard(category.name, branch.name, draft.room, draft.description, draft.photos?.length ?? 0, draft.files?.length ?? 0),
+      text: draftCard(category.name, branch.name, draft.room, draft.description, draft.photos?.length ?? 0, draft.files?.length ?? 0, departments.map((d) => d.name)),
       keyboard: [
         [{ text: '📨 Отправить', payload: cb.userSend }],
         [
@@ -135,13 +177,13 @@ export class UserHandler {
 
   async send(user: User, res: Responder): Promise<void> {
     const session = await this.sessions.get(user);
-    const { categoryId, branchId, room, description, photos, files } = session.draft;
-    if (session.state !== SessionState.CONFIRM || !categoryId || !branchId || !room || !description) {
+    const { categoryId, branchId, departmentIds, room, description, photos, files } = session.draft;
+    if (session.state !== SessionState.CONFIRM || !categoryId || !branchId || !departmentIds?.length || !room || !description) {
       return res.notify(MSG.invalidAction);
     }
     // Атомарный захват черновика: повторное или параллельное нажатие «Отправить» не создаст вторую заявку.
     if (!(await this.sessions.claimConfirm(user))) return res.notify(MSG.invalidAction);
-    const ticket = await this.tickets.create(user, { categoryId, branchId, room, description, photos, files });
+    const ticket = await this.tickets.create(user, { categoryId, branchId, departmentIds, room, description, photos, files });
     await res.show({ text: MSG.created(ticket.number), keyboard: [[{ text: '⬅️ В меню', payload: cb.menu }]] });
   }
 

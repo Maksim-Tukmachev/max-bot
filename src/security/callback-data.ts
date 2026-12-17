@@ -16,6 +16,8 @@ export type CallbackAction =
   | { type: 'user_new' }
   | { type: 'user_category'; categoryId: number }
   | { type: 'user_branch'; branchId: number }
+  | { type: 'user_department'; departmentId: number }
+  | { type: 'user_departments_done' }
   | { type: 'user_send' }
   | { type: 'user_edit' }
   | { type: 'user_cancel' }
@@ -53,6 +55,7 @@ export type CallbackAction =
   | { type: 'super_manage' }
   | { type: 'super_staff_role'; role: 'MANAGER' | 'EXECUTOR' }
   | { type: 'super_staff_department'; role: 'MANAGER' | 'EXECUTOR'; departmentId: number }
+  | { type: 'super_staff_branch'; role: 'MANAGER' | 'EXECUTOR'; departmentId: number; branchId: number }
   | { type: 'super_staff_disable'; userId: number };
 
 const int = (max: number) => z.coerce.number().int().min(0).max(max);
@@ -83,6 +86,8 @@ export const cb = {
   userNew: 'u:new',
   userCategory: (categoryId: number) => `u:cat:${categoryId}`,
   userBranch: (branchId: number) => `u:br:${branchId}`,
+  userDepartment: (departmentId: number) => `u:dep:${departmentId}`,
+  userDepartmentsDone: 'u:depd',
   userSend: 'u:send',
   userEdit: 'u:edit',
   userCancel: 'u:cancel',
@@ -120,6 +125,7 @@ export const cb = {
   superManage: 's:manage',
   superStaffRole: (role: 'MANAGER' | 'EXECUTOR') => `s:role:${role === 'MANAGER' ? 'm' : 'e'}`,
   superStaffDepartment: (role: 'MANAGER' | 'EXECUTOR', departmentId: number) => `s:dept:${role === 'MANAGER' ? 'm' : 'e'}:${departmentId}`,
+  superStaffBranch: (role: 'MANAGER' | 'EXECUTOR', departmentId: number, branchId: number) => `s:br:${role === 'MANAGER' ? 'm' : 'e'}:${departmentId}:${branchId}`,
   superStaffDisable: (userId: number) => `s:staffoff:${userId}`,
 } as const;
 
@@ -148,6 +154,11 @@ export function parseCallback(payload: string | undefined | null): CallbackActio
         const branchId = num(c, id);
         return branchId === null ? null : { type: 'user_branch', branchId };
       }
+      if (b === 'dep' && p.length === 3) {
+        const departmentId = num(c, id);
+        return departmentId === null ? null : { type: 'user_department', departmentId };
+      }
+      if (b === 'depd' && p.length === 2) return { type: 'user_departments_done' };
       if (b === 'l' && p.length === 4 && (c === 'a' || c === 'c')) {
         const pg = num(d, page);
         return pg === null ? null : { type: 'user_list', kind: c === 'a' ? 'active' : 'closed', page: pg };
@@ -250,6 +261,11 @@ export function parseCallback(payload: string | undefined | null): CallbackActio
       if (b === 'dept' && p.length === 4 && (c === 'm' || c === 'e')) {
         const departmentId = num(d, id);
         return departmentId === null ? null : { type: 'super_staff_department', role: c === 'm' ? 'MANAGER' : 'EXECUTOR', departmentId };
+      }
+      if (b === 'br' && p.length === 5 && (c === 'm' || c === 'e')) {
+        const departmentId = num(d, id);
+        const branchId = num(p[4], id);
+        return departmentId === null || branchId === null ? null : { type: 'super_staff_branch', role: c === 'm' ? 'MANAGER' : 'EXECUTOR', departmentId, branchId };
       }
       if (b === 'staffoff' && p.length === 3) {
         const userId = num(c, id);

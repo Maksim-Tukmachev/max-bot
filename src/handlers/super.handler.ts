@@ -60,28 +60,35 @@ export class SuperHandler {
   }
 
   async addStaff(actor: User, args: string[], res: Responder): Promise<void> {
-    const [rawId, rawRole, rawDepartment] = args;
+    const [rawId, rawRole, rawDepartment, rawBranch] = args;
     const role = rawRole?.toLowerCase() === 'manager' ? Role.MANAGER : rawRole?.toLowerCase() === 'executor' ? Role.EXECUTOR : null;
     let maxUserId: bigint;
     try { maxUserId = BigInt(rawId ?? ''); } catch { maxUserId = 0n; }
     const departmentId = Number(rawDepartment);
-    if (maxUserId <= 0n || !role || !Number.isSafeInteger(departmentId) || departmentId <= 0) {
-      await res.show({ text: 'Использование: /staff MAX_ID manager|executor ID_ПОДРАЗДЕЛЕНИЯ' });
+    const branchId = rawBranch && rawBranch.toLowerCase() !== 'all' ? Number(rawBranch) : undefined;
+    if (maxUserId <= 0n || !role || !Number.isSafeInteger(departmentId) || departmentId <= 0 || (branchId !== undefined && (!Number.isSafeInteger(branchId) || branchId <= 0))) {
+      await res.show({ text: 'Использование: /staff MAX_ID manager|executor ID_ПОДРАЗДЕЛЕНИЯ [ID_ПЛОЩАДКИ|all]' });
       return;
     }
-    const updated = await this.users.assignStaff(actor, maxUserId, role, departmentId);
+    const updated = await this.users.assignStaff(actor, maxUserId, role, departmentId, branchId);
     await res.show({ text: `✅ ${updated.displayName}: роль ${role === Role.MANAGER ? 'руководитель' : 'исполнитель'} назначена.` });
   }
 
   async departments(actor: User, res: Responder): Promise<void> {
     const list = await this.users.listDepartmentsForStaff(actor);
-    await res.show({ text: ['Подразделения:', ...list.map((d) => `${d.id} — ${d.name}`), '', 'Добавление: /staff MAX_ID manager|executor ID'].join('\n') });
+    const branches = await this.users.listBranchesForStaff(actor);
+    await res.show({ text: ['Подразделения:', ...list.map((d) => `${d.id} — ${d.name}`), '', 'Площадки:', ...branches.map((b) => `${b.id} — ${b.name}`), '', 'Добавление на все площадки: /staff MAX_ID manager|executor ID_ОТДЕЛА all', 'На одну площадку: /staff MAX_ID manager|executor ID_ОТДЕЛА ID_ПЛОЩАДКИ'].join('\n') });
   }
 
   async manage(actor: User, res: Responder): Promise<void> {
     const staff = await this.users.listStaff(actor);
     const lines = staff.length
-      ? staff.map((u) => `• ${u.role === Role.MANAGER ? 'Руководитель' : 'Исполнитель'}: ${u.displayName} — ${u.department?.name ?? 'без отдела'}`)
+      ? staff.map((u) => {
+          const assignments = u.staffAssignments.length
+            ? u.staffAssignments.map((item) => `${item.department.name} / ${item.branch.name}`).join('; ')
+            : u.department?.name ?? 'без отдела';
+          return `• ${u.role === Role.MANAGER ? 'Руководитель' : 'Исполнитель'}: ${u.displayName} — ${assignments}`;
+        })
       : ['Сотрудники ещё не назначены.'];
     await res.show({
       text: ['⚙️ Центр управления', '', ...lines].join('\n'),
@@ -102,8 +109,20 @@ export class SuperHandler {
     });
   }
 
-  async askStaffId(actor: User, role: 'MANAGER' | 'EXECUTOR', departmentId: number, res: Responder): Promise<void> {
-    await this.sessions.set(actor, SessionState.ENTER_STAFF_ID, { staffRole: role, staffDepartmentId: departmentId });
+  async pickStaffBranch(actor: User, role: 'MANAGER' | 'EXECUTOR', departmentId: number, res: Responder): Promise<void> {
+    const branches = await this.users.listBranchesForStaff(actor);
+    await res.show({
+      text: 'На каких площадках будет работать сотрудник?',
+      keyboard: [
+        [{ text: 'Все три площадки', payload: cb.superStaffBranch(role, departmentId, 0) }],
+        ...branches.map((branch) => [{ text: branch.name, payload: cb.superStaffBranch(role, departmentId, branch.id) }]),
+        [{ text: '⬅️ Назад', payload: cb.superStaffRole(role) }],
+      ],
+    });
+  }
+
+  async askStaffId(actor: User, role: 'MANAGER' | 'EXECUTOR', departmentId: number, branchId: number, res: Responder): Promise<void> {
+    await this.sessions.set(actor, SessionState.ENTER_STAFF_ID, { staffRole: role, staffDepartmentId: departmentId, staffBranchId: branchId });
     await res.show({ text: 'Отправьте MAX ID сотрудника. Он должен предварительно открыть бота и нажать /start.', keyboard: [[{ text: '✖️ Отмена', payload: cb.superManage }]] });
   }
 
@@ -114,7 +133,7 @@ export class SuperHandler {
       await res.notify('Нужен числовой MAX ID.');
       return;
     }
-    await this.users.assignStaff(actor, maxUserId, session.draft.staffRole, session.draft.staffDepartmentId);
+    await this.users.assignStaff(actor, maxUserId, session.draft.staffRole, session.draft.staffDepartmentId, session.draft.staffBranchId || undefined);
     await this.sessions.reset(actor);
     await this.manage(actor, res);
   }

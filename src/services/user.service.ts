@@ -49,18 +49,28 @@ export class UserService {
     return this.users.listActiveAdmins(this.prisma);
   }
 
-  listDepartmentManagers(departmentId: number): Promise<User[]> {
+  listDepartmentManagers(departmentId: number, branchId: number): Promise<User[]> {
     return this.prisma.user.findMany({
-      where: { departmentId, role: Role.MANAGER, isActive: true },
+      where: {
+        role: Role.MANAGER,
+        isActive: true,
+        OR: [
+          { staffAssignments: { some: { departmentId, branchId } } },
+          { departmentId, staffAssignments: { none: {} } },
+        ],
+      },
       orderBy: { displayName: 'asc' },
     });
   }
 
-  async assignStaff(actor: User, maxUserId: bigint, role: 'MANAGER' | 'EXECUTOR', departmentId: number): Promise<User> {
+  async assignStaff(actor: User, maxUserId: bigint, role: 'MANAGER' | 'EXECUTOR', departmentId: number, branchId?: number): Promise<User> {
     await this.permissions.require(actor, Permission.ManageStaff);
     const department = await this.prisma.department.findFirst({ where: { id: departmentId, isActive: true } });
     if (!department) throw new ValidationError('Подразделение не найдено.');
-    if (actor.role === Role.MANAGER && (role !== Role.EXECUTOR || actor.departmentId !== departmentId)) {
+    const actorAssignments = actor.role === Role.MANAGER
+      ? await this.prisma.staffAssignment.count({ where: { userId: actor.id, departmentId, ...(branchId ? { branchId } : {}) } })
+      : 0;
+    if (actor.role === Role.MANAGER && (role !== Role.EXECUTOR || (actor.departmentId !== departmentId && actorAssignments === 0))) {
       throw new ForbiddenError('Руководитель может добавлять только исполнителей своего подразделения.');
     }
     const target = await this.users.findByMaxId(this.prisma, maxUserId);
@@ -70,12 +80,21 @@ export class UserService {
       where: { id: target.id },
       data: { role, departmentId, isActive: true },
     });
+    const branches = await this.prisma.branch.findMany({
+      where: { isActive: true, ...(branchId ? { id: branchId } : {}), departments: { some: { departmentId, isActive: true } } },
+      select: { id: true },
+    });
+    if (branches.length === 0) throw new ValidationError('Подразделение недоступно на выбранной площадке.');
+    await this.prisma.staffAssignment.createMany({
+      data: branches.map((branch) => ({ userId: updated.id, departmentId, branchId: branch.id })),
+      skipDuplicates: true,
+    });
     await this.audit.recordStandalone({
       actorId: actor.id,
       action: AuditAction.AdminCreated,
       entityType: AuditEntity.User,
       entityId: updated.id,
-      metadata: { role, departmentId, source: 'staff_command' },
+      metadata: { role, departmentId, branchIds: branches.map((branch) => branch.id), source: 'staff_command' },
     });
     return updated;
   }
@@ -85,11 +104,19 @@ export class UserService {
     return this.prisma.department.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
   }
 
-  async listStaff(actor: User): Promise<(User & { department: { name: string } | null })[]> {
+  async listBranchesForStaff(actor: User) {
+    await this.permissions.require(actor, Permission.ManageStaff);
+    return this.prisma.branch.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+  }
+
+  async listStaff(actor: User) {
     await this.permissions.require(actor, Permission.ManageStaff);
     return this.prisma.user.findMany({
       where: { role: { in: [Role.MANAGER, Role.EXECUTOR] } },
-      include: { department: { select: { name: true } } },
+      include: {
+        department: { select: { name: true } },
+        staffAssignments: { include: { department: { select: { name: true } }, branch: { select: { name: true } } }, orderBy: [{ departmentId: 'asc' }, { branchId: 'asc' }] },
+      },
       orderBy: [{ departmentId: 'asc' }, { role: 'asc' }, { displayName: 'asc' }],
     });
   }
@@ -98,7 +125,10 @@ export class UserService {
     await this.permissions.require(actor, Permission.ManageStaff);
     const target = await this.users.findById(this.prisma, userId);
     if (!target || (target.role !== Role.MANAGER && target.role !== Role.EXECUTOR)) throw new NotFoundError(`staff ${userId}`);
-    const updated = await this.prisma.user.update({ where: { id: userId }, data: { role: Role.USER, departmentId: null } });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.staffAssignment.deleteMany({ where: { userId } });
+      return tx.user.update({ where: { id: userId }, data: { role: Role.USER, departmentId: null } });
+    });
     await this.audit.recordStandalone({ actorId: actor.id, action: AuditAction.AdminDisabled, entityType: AuditEntity.User, entityId: userId, metadata: { previousRole: target.role } });
     return updated;
   }

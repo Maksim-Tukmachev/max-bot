@@ -22,7 +22,11 @@ export function adminTicketKeyboardFor(t: TicketWithRelations, admin: User): Key
   const canManage = isOwner || admin.role === Role.SUPERADMIN;
   if (t._count.attachments > 0) rows.push([{ text: `📎 Вложения (${t._count.attachments})`, payload: cb.ticketPhotos(t.number) }]);
 
-  if (t.status === TicketStatus.DISTRIBUTION && admin.role === Role.MANAGER && admin.departmentId === t.departmentId) {
+  if ((admin.role === Role.ADMIN || admin.role === Role.SUPERADMIN || admin.role === Role.MANAGER) && t.status !== TicketStatus.CLOSED && t.status !== TicketStatus.REJECTED) {
+    rows.push([{ text: '🔁 Подключить / передать другому отделу', payload: cb.adminRouteMenu(t.number) }]);
+  }
+
+  if (t.status === TicketStatus.DISTRIBUTION && admin.role === Role.MANAGER) {
     rows.push([{ text: '👷 Назначить исполнителя и срок', payload: cb.adminAssignMenu(t.number) }]);
     rows.push([{ text: '⛔ Отклонить заявку', payload: cb.adminStatusSet(t.number, TicketStatus.REJECTED) }]);
   } else if (t.status === TicketStatus.ASSIGNED && t.assignedExecutorId === admin.id) {

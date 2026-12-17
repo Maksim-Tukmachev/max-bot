@@ -75,7 +75,7 @@ export class AdminHandler {
 
   async routeMenu(admin: User, number: number, res: Responder): Promise<void> {
     await this.admin.find(admin, number);
-    const departments = await this.admin.listDepartments(admin);
+    const departments = await this.admin.listDepartments(admin, number);
     await res.show({
       text: `Заявка #${number}: выберите подразделение`,
       keyboard: [
@@ -86,10 +86,11 @@ export class AdminHandler {
   }
 
   async routeDepartment(admin: User, number: number, departmentId: number, res: Responder): Promise<void> {
-    const managers = await this.admin.listManagers(admin, departmentId);
+    const managers = await this.admin.listManagers(admin, departmentId, number);
     await res.show({
       text: `Заявка #${number}: выберите руководителя подразделения`,
       keyboard: [
+        [{ text: '📥 Передать в общую очередь отдела', payload: cb.adminRouteManager(number, departmentId, 0) }],
         ...managers.map((m) => [{ text: m.displayName, payload: cb.adminRouteManager(number, departmentId, m.id) }]),
         [{ text: '⬅️ Назад', payload: cb.adminRouteMenu(number) }],
       ],

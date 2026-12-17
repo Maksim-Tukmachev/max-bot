@@ -44,6 +44,7 @@ enum SessionState {
   IDLE
   SELECT_CATEGORY
   SELECT_BRANCH
+  SELECT_DEPARTMENTS
   ENTER_ROOM
   ENTER_DESCRIPTION
   CONFIRM
@@ -54,94 +55,130 @@ enum SessionState {
 }
 
 model User {
-  id          Int      @id @default(autoincrement())
-  maxUserId   BigInt   @unique
-  displayName String   @db.VarChar(200)
-  role        Role     @default(USER)
+  id           Int      @id @default(autoincrement())
+  maxUserId    BigInt   @unique
+  displayName  String   @db.VarChar(200)
+  role         Role     @default(USER)
   departmentId Int?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  lastSeenAt  DateTime @default(now())
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
 
-  tickets         Ticket[]              @relation("TicketAuthor")
-  assignedTickets Ticket[]              @relation("TicketAssignee")
-  managedTickets  Ticket[]              @relation("TicketManager")
-  executedTickets Ticket[]              @relation("TicketExecutor")
-  department      Department?           @relation(fields: [departmentId], references: [id])
-  comments        TicketComment[]
-  attachments     TicketAttachment[]
-  statusChanges   TicketStatusHistory[]
-  auditLogs       AuditLog[]
-  session         UserSession?
-  createdCodes    AdminActivationCode[] @relation("CodeCreator")
-  usedCodes       AdminActivationCode[] @relation("CodeUser")
+  tickets                   Ticket[]              @relation("TicketAuthor")
+  assignedTickets           Ticket[]              @relation("TicketAssignee")
+  managedTickets            Ticket[]              @relation("TicketManager")
+  executedTickets           Ticket[]              @relation("TicketExecutor")
+  department                Department?           @relation(fields: [departmentId], references: [id])
+  comments                  TicketComment[]
+  attachments               TicketAttachment[]
+  statusChanges             TicketStatusHistory[]
+  auditLogs                 AuditLog[]
+  session                   UserSession?
+  createdCodes              AdminActivationCode[] @relation("CodeCreator")
+  usedCodes                 AdminActivationCode[] @relation("CodeUser")
+  staffAssignments          StaffAssignment[]
+  managedDepartmentTickets  TicketDepartment[]    @relation("TicketDepartmentManager")
+  executedDepartmentTickets TicketDepartment[]    @relation("TicketDepartmentExecutor")
 
   @@index([role, isActive])
   @@index([departmentId, role, isActive])
 }
 
 model Department {
-  id        Int      @id @default(autoincrement())
-  name      String   @unique @db.VarChar(200)
-  isActive  Boolean  @default(true)
-  sortOrder Int      @default(0)
-  staff     User[]
-  tickets   Ticket[]
-  categories TicketCategory[]
+  id                Int                @id @default(autoincrement())
+  name              String             @unique @db.VarChar(200)
+  isActive          Boolean            @default(true)
+  sortOrder         Int                @default(0)
+  staff             User[]
+  tickets           Ticket[]
+  categories        TicketCategory[]
+  branches          DepartmentBranch[]
+  staffAssignments  StaffAssignment[]
+  ticketDepartments TicketDepartment[]
 }
 
 model Branch {
-  id        Int      @id @default(autoincrement())
-  name      String   @unique @db.VarChar(200)
-  isActive  Boolean  @default(true)
-  sortOrder Int      @default(0)
-  tickets   Ticket[]
+  id                Int                @id @default(autoincrement())
+  name              String             @unique @db.VarChar(200)
+  isActive          Boolean            @default(true)
+  sortOrder         Int                @default(0)
+  tickets           Ticket[]
+  departments       DepartmentBranch[]
+  staffAssignments  StaffAssignment[]
+  ticketDepartments TicketDepartment[]
+}
+
+model DepartmentBranch {
+  id           Int        @id @default(autoincrement())
+  departmentId Int
+  branchId     Int
+  isActive     Boolean    @default(true)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  branch       Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, branchId])
+  @@index([branchId, isActive])
+}
+
+model StaffAssignment {
+  id           Int        @id @default(autoincrement())
+  userId       Int
+  departmentId Int
+  branchId     Int
+  createdAt    DateTime   @default(now())
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  branch       Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, departmentId, branchId])
+  @@index([departmentId, branchId, userId])
 }
 
 model TicketCategory {
-  id        Int      @id @default(autoincrement())
-  name      String   @unique @db.VarChar(120)
-  isActive  Boolean  @default(true)
-  sortOrder Int      @default(0)
+  id           Int        @id @default(autoincrement())
+  name         String     @unique @db.VarChar(120)
+  isActive     Boolean    @default(true)
+  sortOrder    Int        @default(0)
   departmentId Int
-  department Department @relation(fields: [departmentId], references: [id])
-  tickets   Ticket[]
+  department   Department @relation(fields: [departmentId], references: [id])
+  tickets      Ticket[]
 
   @@index([departmentId, isActive])
 }
 
 model Ticket {
-  id              Int          @id @default(autoincrement())
-  number          Int          @unique @default(autoincrement())
-  userId          Int
-  branchId        Int
-  categoryId      Int
-  room            String       @db.VarChar(100)
-  description     String       @db.VarChar(2000)
-  status          TicketStatus @default(NEW)
-  assignedAdminId Int?
-  departmentId    Int?
-  assignedManagerId Int?
+  id                 Int          @id @default(autoincrement())
+  number             Int          @unique @default(autoincrement())
+  userId             Int
+  branchId           Int
+  categoryId         Int
+  room               String       @db.VarChar(100)
+  description        String       @db.VarChar(2000)
+  status             TicketStatus @default(NEW)
+  assignedAdminId    Int?
+  departmentId       Int?
+  assignedManagerId  Int?
   assignedExecutorId Int?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  acceptedAt      DateTime?
-  resolvedAt      DateTime?
-  closedAt        DateTime?
-  qualityRating   Int?
-  managerRating   Int?
-  dueAt           DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  acceptedAt         DateTime?
+  resolvedAt         DateTime?
+  closedAt           DateTime?
+  qualityRating      Int?
+  managerRating      Int?
+  dueAt              DateTime?
 
-  user          User                  @relation("TicketAuthor", fields: [userId], references: [id])
-  assignedAdmin User?                 @relation("TicketAssignee", fields: [assignedAdminId], references: [id])
-  department    Department?           @relation(fields: [departmentId], references: [id])
-  assignedManager User?               @relation("TicketManager", fields: [assignedManagerId], references: [id])
-  assignedExecutor User?              @relation("TicketExecutor", fields: [assignedExecutorId], references: [id])
-  branch        Branch                @relation(fields: [branchId], references: [id])
-  category      TicketCategory        @relation(fields: [categoryId], references: [id])
-  comments      TicketComment[]
-  history       TicketStatusHistory[]
-  attachments   TicketAttachment[]
+  user                     User                  @relation("TicketAuthor", fields: [userId], references: [id])
+  assignedAdmin            User?                 @relation("TicketAssignee", fields: [assignedAdminId], references: [id])
+  department               Department?           @relation(fields: [departmentId], references: [id])
+  assignedManager          User?                 @relation("TicketManager", fields: [assignedManagerId], references: [id])
+  assignedExecutor         User?                 @relation("TicketExecutor", fields: [assignedExecutorId], references: [id])
+  branch                   Branch                @relation(fields: [branchId], references: [id])
+  category                 TicketCategory        @relation(fields: [categoryId], references: [id])
+  comments                 TicketComment[]
+  history                  TicketStatusHistory[]
+  attachments              TicketAttachment[]
+  participatingDepartments TicketDepartment[]
 
   @@index([status, createdAt])
   @@index([assignedAdminId, status])
@@ -153,17 +190,40 @@ model Ticket {
   @@index([categoryId, createdAt])
 }
 
+model TicketDepartment {
+  id                 Int        @id @default(autoincrement())
+  ticketId           Int
+  departmentId       Int
+  branchId           Int
+  assignedManagerId  Int?
+  assignedExecutorId Int?
+  isPrimary          Boolean    @default(false)
+  isActive           Boolean    @default(true)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  ticket             Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  department         Department @relation(fields: [departmentId], references: [id])
+  branch             Branch     @relation(fields: [branchId], references: [id])
+  assignedManager    User?      @relation("TicketDepartmentManager", fields: [assignedManagerId], references: [id])
+  assignedExecutor   User?      @relation("TicketDepartmentExecutor", fields: [assignedExecutorId], references: [id])
+
+  @@unique([ticketId, departmentId])
+  @@index([departmentId, branchId, isActive])
+  @@index([assignedManagerId, isActive])
+  @@index([assignedExecutorId, isActive])
+}
+
 model TicketAttachment {
-  id           Int      @id @default(autoincrement())
+  id           Int            @id @default(autoincrement())
   ticketId     Int
   uploadedById Int
   /// token изображения MAX: по нему картинка пересылается без хранения файла у нас
-  token        String   @db.VarChar(500)
+  token        String         @db.VarChar(500)
   photoId      BigInt?
   kind         AttachmentKind @default(IMAGE)
-  fileName     String?  @db.VarChar(255)
+  fileName     String?        @db.VarChar(255)
   fileSize     Int?
-  createdAt    DateTime @default(now())
+  createdAt    DateTime       @default(now())
 
   ticket     Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   uploadedBy User   @relation(fields: [uploadedById], references: [id])

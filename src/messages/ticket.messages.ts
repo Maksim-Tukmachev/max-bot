@@ -25,6 +25,10 @@ export const ticketLine = (t: TicketWithRelations): string =>
   truncate(`#${t.number} · ${STATUS_LABEL[t.status]} · ${t.branch.name}, ${t.room}`, 60);
 
 const photoLine = (t: TicketWithRelations): string[] => (t._count.attachments > 0 ? [`Вложений: ${t._count.attachments}`] : []);
+const departmentLine = (t: TicketWithRelations): string => {
+  const names = t.participatingDepartments.map((item) => `${item.isPrimary ? '★ ' : ''}${item.department.name}`);
+  return names.length ? `Подразделения: ${names.join(', ')}` : t.department ? `Подразделение: ${t.department.name}` : 'Подразделение: ещё не определено';
+};
 
 export function userTicketCard(t: TicketWithRelations): string {
   return [
@@ -36,7 +40,7 @@ export function userTicketCard(t: TicketWithRelations): string {
     `Проблема: ${t.description}`,
     `Создана: ${formatDate(t.createdAt)}`,
     ...photoLine(t),
-    t.department ? `Подразделение: ${t.department.name}` : 'Подразделение: ещё не определено',
+    departmentLine(t),
     t.assignedExecutor ? `Исполнитель: ${t.assignedExecutor.displayName}` : 'Исполнитель: ещё не назначен',
     ...(t.dueAt ? [`Срок: ${formatDate(t.dueAt)}`] : []),
     ...(t.managerRating ? [`Оценка руководителя: ${t.managerRating}/5`] : []),
@@ -54,7 +58,7 @@ export function adminTicketCard(t: TicketWithRelations): string {
     `Проблема: ${t.description}`,
     `Создана: ${formatDate(t.createdAt)}`,
     ...photoLine(t),
-    t.department ? `Подразделение: ${t.department.name}` : 'Подразделение: не назначено',
+    departmentLine(t),
     t.assignedManager ? `Руководитель: ${t.assignedManager.displayName}` : 'Руководитель: не назначен',
     t.assignedExecutor ? `Исполнитель: ${t.assignedExecutor.displayName}` : 'Исполнитель: не назначен',
     ...(t.dueAt ? [`Срок: ${formatDate(t.dueAt)}`] : []),
@@ -62,8 +66,8 @@ export function adminTicketCard(t: TicketWithRelations): string {
   ].join('\n');
 }
 
-export const draftCard = (categoryName: string, branchName: string, room: string, description: string, photos = 0, files = 0): string =>
-  ['Проверьте заявку:', `Категория: ${categoryName}`, `Филиал: ${branchName}`, `Кабинет: ${room}`, `Проблема: ${description}`, ...(photos > 0 ? [`Фото: ${photos}`] : []), ...(files > 0 ? [`Файлы: ${files}`] : [])].join('\n');
+export const draftCard = (categoryName: string, branchName: string, room: string, description: string, photos = 0, files = 0, departments: string[] = []): string =>
+  ['Проверьте заявку:', `Категория: ${categoryName}`, `Филиал: ${branchName}`, ...(departments.length ? [`Подразделения: ${departments.join(', ')}`] : []), `Кабинет: ${room}`, `Проблема: ${description}`, ...(photos > 0 ? [`Фото: ${photos}`] : []), ...(files > 0 ? [`Файлы: ${files}`] : [])].join('\n');
 
 export const statusChangedText = (number: number, status: TicketStatus): string => {
   switch (status) {

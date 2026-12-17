@@ -9,6 +9,11 @@ export const ticketInclude = {
   department: true,
   assignedManager: true,
   assignedExecutor: true,
+  participatingDepartments: {
+    where: { isActive: true },
+    include: { department: true, branch: true, assignedManager: true, assignedExecutor: true },
+    orderBy: [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }],
+  },
   _count: { select: { attachments: true } },
 } satisfies Prisma.TicketInclude;
 
@@ -19,6 +24,8 @@ export interface TicketListFilter {
   userId?: number;
   assignedAdminId?: number;
   departmentId?: number;
+  departmentIds?: readonly number[];
+  departmentScopes?: readonly { departmentId: number; branchId: number }[];
   assignedManagerId?: number;
   assignedExecutorId?: number;
 }
@@ -56,6 +63,13 @@ export interface CreateTicketData {
 export class TicketRepository {
   create(db: Db, data: CreateTicketData): Promise<TicketWithRelations> {
     return db.ticket.create({ data, include: ticketInclude });
+  }
+
+  async addParticipatingDepartments(db: Db, ticketId: number, branchId: number, departmentIds: readonly number[], primaryDepartmentId: number): Promise<void> {
+    await db.ticketDepartment.createMany({
+      data: departmentIds.map((departmentId) => ({ ticketId, branchId, departmentId, isPrimary: departmentId === primaryDepartmentId })),
+      skipDuplicates: true,
+    });
   }
 
   /** Закрытые заявки по убыванию даты закрытия. Поиск — параметризованный ILIKE (Prisma экранирует % и _). */
@@ -115,6 +129,17 @@ export class TicketRepository {
       ...(filter.userId !== undefined ? { userId: filter.userId } : {}),
       ...(filter.assignedAdminId !== undefined ? { assignedAdminId: filter.assignedAdminId } : {}),
       ...(filter.departmentId !== undefined ? { departmentId: filter.departmentId } : {}),
+      ...(filter.departmentIds !== undefined
+        ? { OR: [{ departmentId: { in: [...filter.departmentIds] } }, { participatingDepartments: { some: { departmentId: { in: [...filter.departmentIds] }, isActive: true } } }] }
+        : {}),
+      ...(filter.departmentScopes !== undefined
+        ? {
+            OR: filter.departmentScopes.flatMap((scope) => [
+              { departmentId: scope.departmentId, branchId: scope.branchId },
+              { branchId: scope.branchId, participatingDepartments: { some: { departmentId: scope.departmentId, isActive: true } } },
+            ]),
+          }
+        : {}),
       ...(filter.assignedManagerId !== undefined ? { assignedManagerId: filter.assignedManagerId } : {}),
       ...(filter.assignedExecutorId !== undefined ? { assignedExecutorId: filter.assignedExecutorId } : {}),
     };
@@ -172,11 +197,45 @@ export class TicketRepository {
     return result.count === 1;
   }
 
+  async transferToDepartment(db: Db, ticketId: number, branchId: number, departmentId: number, managerId: number | null): Promise<boolean> {
+    const result = await db.ticket.updateMany({
+      where: { id: ticketId, status: { notIn: [TicketStatus.CLOSED, TicketStatus.REJECTED] } },
+      data: {
+        status: TicketStatus.DISTRIBUTION,
+        departmentId,
+        assignedManagerId: managerId,
+        assignedExecutorId: null,
+        assignedAdminId: null,
+        acceptedAt: null,
+        dueAt: null,
+      },
+    });
+    if (result.count !== 1) return false;
+    await db.ticketDepartment.updateMany({ where: { ticketId }, data: { isPrimary: false } });
+    await db.ticketDepartment.upsert({
+      where: { ticketId_departmentId: { ticketId, departmentId } },
+      create: { ticketId, branchId, departmentId, assignedManagerId: managerId, isPrimary: true, isActive: true },
+      update: { branchId, isPrimary: true, isActive: true, assignedManagerId: managerId, assignedExecutorId: null },
+    });
+    return true;
+  }
+
   async assignExecutorIfRouted(db: Db, ticketId: number, departmentId: number, managerId: number, executorId: number, dueAt: Date): Promise<boolean> {
     const result = await db.ticket.updateMany({
-      where: { id: ticketId, status: TicketStatus.DISTRIBUTION, departmentId, assignedManagerId: null },
+      where: {
+        id: ticketId,
+        status: TicketStatus.DISTRIBUTION,
+        departmentId,
+        OR: [{ assignedManagerId: null }, { assignedManagerId: managerId }],
+      },
       data: { status: TicketStatus.ASSIGNED, assignedManagerId: managerId, assignedExecutorId: executorId, dueAt },
     });
+    if (result.count === 1) {
+      await db.ticketDepartment.updateMany({
+        where: { ticketId, departmentId },
+        data: { assignedManagerId: managerId, assignedExecutorId: executorId },
+      });
+    }
     return result.count === 1;
   }
 }

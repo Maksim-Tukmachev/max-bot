@@ -101,6 +101,10 @@ export class UpdateRouter {
         return this.users.selectCategory(user, action.categoryId, res);
       case 'user_branch':
         return this.users.selectBranch(user, action.branchId, res);
+      case 'user_department':
+        return this.users.toggleDepartment(user, action.departmentId, res);
+      case 'user_departments_done':
+        return this.users.confirmDepartments(user, res);
       case 'user_send':
         return this.users.send(user, res);
       case 'user_edit':
@@ -130,7 +134,9 @@ export class UpdateRouter {
       case 'super_staff_role':
         return this.superH.pickStaffDepartment(user, action.role, res);
       case 'super_staff_department':
-        return this.superH.askStaffId(user, action.role, action.departmentId, res);
+        return this.superH.pickStaffBranch(user, action.role, action.departmentId, res);
+      case 'super_staff_branch':
+        return this.superH.askStaffId(user, action.role, action.departmentId, action.branchId, res);
       case 'super_staff_disable':
         return this.superH.disableStaff(user, action.userId, res);
       default:

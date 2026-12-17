@@ -39,15 +39,18 @@ export class AdminTicketService {
 
   async queue(admin: User, kind: QueueKind, page: number): Promise<Page<TicketWithRelations>> {
     await this.permissions.require(admin, Permission.ViewQueue);
+    const assignedScopes = admin.role === Role.MANAGER || admin.role === Role.EXECUTOR
+      ? await this.departments.staffScopes(this.prisma, admin)
+      : [];
     const mine = admin.role === Role.MANAGER
       ? { assignedManagerId: admin.id }
       : admin.role === Role.EXECUTOR
         ? { assignedExecutorId: admin.id }
         : { assignedAdminId: admin.id };
-    const scoped = admin.role === Role.MANAGER || admin.role === Role.EXECUTOR ? { departmentId: admin.departmentId ?? -1 } : {};
+    const scoped = admin.role === Role.MANAGER || admin.role === Role.EXECUTOR ? { departmentScopes: assignedScopes.length ? assignedScopes : [{ departmentId: -1, branchId: -1 }] } : {};
     const filters: Record<QueueKind, TicketListFilter> = {
       new: admin.role === Role.MANAGER
-        ? { statuses: [TicketStatus.DISTRIBUTION], departmentId: admin.departmentId ?? -1 }
+        ? { statuses: [TicketStatus.DISTRIBUTION], departmentScopes: assignedScopes.length ? assignedScopes : [{ departmentId: -1, branchId: -1 }] }
         : admin.role === Role.EXECUTOR
           ? { statuses: [TicketStatus.ASSIGNED], assignedExecutorId: admin.id }
           : { statuses: [TicketStatus.NEW] },
@@ -112,49 +115,63 @@ export class AdminTicketService {
     return fresh;
   }
 
-  async listDepartments(admin: User) {
+  async listDepartments(admin: User, number?: number) {
     await this.permissions.require(admin, Permission.RouteTicket);
-    return this.departments.listActive(this.prisma);
+    if (!number) return this.departments.listActive(this.prisma);
+    const ticket = await this.find(admin, number);
+    return this.departments.listActiveForBranch(this.prisma, ticket.branchId);
   }
 
-  async listManagers(admin: User, departmentId: number) {
+  async listManagers(admin: User, departmentId: number, number?: number) {
     await this.permissions.require(admin, Permission.RouteTicket);
     if (!(await this.departments.findActiveById(this.prisma, departmentId))) throw new ValidationError('Подразделение недоступно.');
-    return this.departments.listManagers(this.prisma, departmentId);
+    const ticket = number ? await this.find(admin, number) : null;
+    return this.departments.listManagers(this.prisma, departmentId, ticket?.branchId);
   }
 
   async route(admin: User, number: number, departmentId: number, managerId: number): Promise<TicketWithRelations> {
     await this.permissions.require(admin, Permission.RouteTicket);
     const ticket = await this.find(admin, number);
     const department = await this.departments.findActiveById(this.prisma, departmentId);
-    const manager = await this.users.findById(this.prisma, managerId);
-    if (!department || !manager || !manager.isActive || manager.role !== Role.MANAGER || manager.departmentId !== department.id) {
+    const manager = managerId > 0 ? await this.users.findById(this.prisma, managerId) : null;
+    if (!department || !(await this.departments.isAvailableAtBranch(this.prisma, departmentId, ticket.branchId))) throw new ValidationError('Подразделение недоступно на этой площадке.');
+    if (admin.role === Role.MANAGER) {
+      const participatingIds = ticket.participatingDepartments.map((item) => item.departmentId);
+      if (ticket.departmentId && !participatingIds.includes(ticket.departmentId)) participatingIds.push(ticket.departmentId);
+      let participates = false;
+      for (const participatingDepartmentId of participatingIds) {
+        if (await this.departments.isStaffMember(this.prisma, admin, participatingDepartmentId, ticket.branchId)) { participates = true; break; }
+      }
+      if (!participates) throw new ForbiddenError('Передавать заявку может руководитель участвующего подразделения.');
+    }
+    if (managerId > 0 && (!manager || !manager.isActive || manager.role !== Role.MANAGER || !(await this.departments.isStaffMember(this.prisma, manager, department.id, ticket.branchId)))) {
       throw new ValidationError('Руководитель подразделения недоступен.');
     }
     await inTransaction(this.prisma, async (tx) => {
-      if (!(await this.tickets.routeToDepartmentIfNew(tx, ticket.id, department.id, manager.id))) throw new ConflictError('Заявка уже распределена.');
-      await this.history.add(tx, ticket.id, TicketStatus.NEW, TicketStatus.DISTRIBUTION, admin.id);
-      await this.audit.record(tx, { actorId: admin.id, action: AuditAction.TicketTransferred, entityType: AuditEntity.Ticket, entityId: ticket.id, metadata: { departmentId, managerId } });
+      if (!(await this.tickets.transferToDepartment(tx, ticket.id, ticket.branchId, department.id, manager?.id ?? null))) throw new ConflictError('Закрытую или отклонённую заявку передать нельзя.');
+      await this.history.add(tx, ticket.id, ticket.status, TicketStatus.DISTRIBUTION, admin.id);
+      await this.audit.record(tx, { actorId: admin.id, action: AuditAction.TicketTransferred, entityType: AuditEntity.Ticket, entityId: ticket.id, metadata: { fromDepartmentId: ticket.departmentId, departmentId, managerId } });
     });
     const fresh = await this.find(admin, number);
-    await this.notifications.notifyWorkflowAssignment(fresh, manager, `🧭 Вам направлена заявка #${number}`);
+    if (manager) await this.notifications.notifyWorkflowAssignment(fresh, manager, `🧭 Вам направлена заявка #${number}`);
+    else await this.notifications.notifyDepartmentManagers(fresh);
     return fresh;
   }
 
   async listExecutors(manager: User, number: number) {
     await this.permissions.require(manager, Permission.AssignExecutor);
     const ticket = await this.find(manager, number);
-    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || manager.departmentId !== ticket.departmentId)) throw new ForbiddenError('Заявка относится к другому подразделению.');
+    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || !ticket.departmentId || !(await this.departments.isStaffMember(this.prisma, manager, ticket.departmentId, ticket.branchId)))) throw new ForbiddenError('Заявка относится к другому подразделению или площадке.');
     if (!ticket.departmentId) throw new ConflictError('Подразделение ещё не назначено.');
-    return this.departments.listExecutors(this.prisma, ticket.departmentId);
+    return this.departments.listExecutors(this.prisma, ticket.departmentId, ticket.branchId);
   }
 
   async assignExecutor(manager: User, number: number, executorId: number, deadlineHours: number): Promise<TicketWithRelations> {
     await this.permissions.require(manager, Permission.AssignExecutor);
     const ticket = await this.find(manager, number);
-    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || manager.departmentId !== ticket.departmentId)) throw new ForbiddenError('Заявка относится к другому подразделению.');
+    if (manager.role !== Role.SUPERADMIN && (manager.role !== Role.MANAGER || !ticket.departmentId || !(await this.departments.isStaffMember(this.prisma, manager, ticket.departmentId, ticket.branchId)))) throw new ForbiddenError('Заявка относится к другому подразделению или площадке.');
     const executor = await this.users.findById(this.prisma, executorId);
-    if (!executor || !executor.isActive || executor.role !== Role.EXECUTOR || executor.departmentId !== ticket.departmentId) throw new ValidationError('Исполнитель недоступен.');
+    if (!executor || !executor.isActive || executor.role !== Role.EXECUTOR || !ticket.departmentId || !(await this.departments.isStaffMember(this.prisma, executor, ticket.departmentId, ticket.branchId))) throw new ValidationError('Исполнитель недоступен на этой площадке.');
     if (![24, 72, 168].includes(deadlineHours)) throw new ValidationError('Недопустимый срок выполнения.');
     const dueAt = new Date(Date.now() + deadlineHours * 3_600_000);
     await inTransaction(this.prisma, async (tx) => {

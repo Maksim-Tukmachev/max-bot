@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 
 const BRANCHES = ['Воровского', '50 лет ВЛКСМ', 'Строитель'];
-const DEPARTMENTS = ['Хозяйственный отдел', 'Сисадмины / IT', 'Ремонтники', 'Административный отдел', 'Другие подразделения'];
+const DEPARTMENTS = ['Хозяйственный отдел', 'Сисадмины / IT', 'АХЧ', 'Административный отдел', 'Другие подразделения'];
 const CATEGORIES = ['IT и оргтехника', 'Ремонт помещений', 'Сантехника и электрика', 'Хозяйственное обеспечение', 'Административный вопрос', 'Другое'];
 
 async function main(): Promise<void> {
@@ -21,8 +21,8 @@ async function main(): Promise<void> {
     const departmentByName = new Map(departments.map((d) => [d.name, d.id]));
     const categoryDepartment: Record<string, string> = {
       'IT и оргтехника': 'Сисадмины / IT',
-      'Ремонт помещений': 'Ремонтники',
-      'Сантехника и электрика': 'Ремонтники',
+      'Ремонт помещений': 'АХЧ',
+      'Сантехника и электрика': 'АХЧ',
       'Хозяйственное обеспечение': 'Хозяйственный отдел',
       'Административный вопрос': 'Административный отдел',
       'Другое': 'Другие подразделения',
@@ -31,6 +31,16 @@ async function main(): Promise<void> {
       const departmentId = departmentByName.get(categoryDepartment[name] ?? 'Другие подразделения');
       if (!departmentId) throw new Error(`department for category ${name} not found`);
       await prisma.ticketCategory.upsert({ where: { name }, create: { name, sortOrder: index, departmentId }, update: { departmentId } });
+    }
+    const branches = await prisma.branch.findMany();
+    for (const department of departments) {
+      for (const branch of branches) {
+        await prisma.departmentBranch.upsert({
+          where: { departmentId_branchId: { departmentId: department.id, branchId: branch.id } },
+          create: { departmentId: department.id, branchId: branch.id },
+          update: { isActive: true },
+        });
+      }
     }
     console.log(JSON.stringify({ level: 'info', msg: 'seed complete', branches: BRANCHES.length, departments: DEPARTMENTS.length, categories: CATEGORIES.length }));
   } finally {
