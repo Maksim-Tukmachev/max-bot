@@ -42,6 +42,7 @@ rsync -a --delete \
   --exclude .git --exclude .env --exclude node_modules --exclude dist --exclude logs/ \
   "$project_dir/" "$install_dir/"
 install -m 0600 "$project_dir/.env" "$install_dir/.env"
+chmod 0755 "$install_dir/deploy/podman/run-app.sh"
 
 current_step="[3/6] preparing isolated Podman resources"
 echo "$current_step"
@@ -66,6 +67,22 @@ systemctl enable "$db_service" "$app_service"
 current_step="[6/6] starting V2 database and bot"
 echo "$current_step"
 systemctl restart "$db_service"
+
+db_healthy=false
+for ((attempt = 1; attempt <= 60; attempt++)); do
+  if podman healthcheck run max-helpdesk-v2-db >/dev/null 2>&1; then
+    db_healthy=true
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$db_healthy" != true ]]; then
+  echo "V2 PostgreSQL did not become healthy. Recent database logs:" >&2
+  journalctl -u "$db_service" -n 80 --no-pager >&2 || true
+  false
+fi
+
 systemctl restart "$app_service"
 
 healthy=false
