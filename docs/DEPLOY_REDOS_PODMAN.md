@@ -18,7 +18,7 @@ systemd
 - база хранится в named volume `max-helpdesk-v2-pgdata` и не удаляется при обновлении;
 - наружу не публикуется ни PostgreSQL, ни приложение; health доступен только на `127.0.0.1:3100`;
 - для polling домен, Nginx и входящие порты не нужны.
-- приложение использует host network для исходящего HTTPS к MAX API; PostgreSQL доступен ему только через `127.0.0.1:55432`, а health приложения — через `127.0.0.1:3100`. Контейнерный DNS и исходящая bridge-маршрутизация не используются.
+- оба V2-контейнера используют host network без Podman bridge и пробросов: V2-PostgreSQL слушает только `127.0.0.1:5433`, приложение — только `127.0.0.1:3100`. Старая БД на стандартном `5432` не затрагивается.
 
 Развёртывание полностью изолировано от прежней версии: используются отдельные каталог, контейнеры, образ, сеть, службы, volume и health-порт. Скрипты не останавливают, не перезапускают и не изменяют старый экземпляр в `/opt/max-helpdesk`.
 
@@ -95,11 +95,11 @@ sudo ./deploy/podman/install.sh
 Скрипт:
 
 1. копирует приложение в `/opt/max-helpdesk-v2`;
-2. создаёт сеть `max-helpdesk-v2-net`;
-3. создаёт volume `max-helpdesk-v2-pgdata`;
-4. скачивает PostgreSQL и Node.js;
-5. собирает локальный образ приложения через сеть хоста, чтобы использовать DNS и proxy-настройки сервера;
-6. устанавливает и включает systemd-службы;
+2. создаёт volume `max-helpdesk-v2-pgdata`;
+3. скачивает PostgreSQL и Node.js;
+4. собирает локальный образ приложения через сеть хоста, чтобы использовать DNS и proxy-настройки сервера;
+5. устанавливает и включает systemd-службы;
+6. проверяет, что V2-порты `5433` и `3100` не заняты ручными процессами;
 7. запускает PostgreSQL и бота;
 8. ждёт успешный health-check и при ошибке выводит последние записи журнала.
 
@@ -165,7 +165,7 @@ sudo ./scripts/podman-backup.sh
 sudo systemctl stop max-helpdesk-v2-app.service
 gzip -dc /opt/max-helpdesk-v2/backups/max_helpdesk_v2_YYYYMMDD_HHMMSS.sql.gz | \
   sudo podman exec -i max-helpdesk-v2-db sh -lc \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+  'psql -h 127.0.0.1 -p 5433 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 sudo systemctl start max-helpdesk-v2-app.service
 ```
 

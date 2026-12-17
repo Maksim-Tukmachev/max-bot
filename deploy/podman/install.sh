@@ -14,13 +14,13 @@ instance=max-helpdesk-v2
 install_dir=/opt/$instance
 app_service=$instance-app.service
 db_service=$instance-db.service
-network=$instance-net
 volume=$instance-pgdata
 image=localhost/$instance:latest
 
 command -v podman >/dev/null || { echo "podman is not installed" >&2; exit 1; }
 command -v rsync >/dev/null || { echo "rsync is not installed" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl is not installed" >&2; exit 1; }
+command -v ss >/dev/null || { echo "ss (iproute) is not installed" >&2; exit 1; }
 [[ -f "$project_dir/.env" ]] || { echo "Create and fill $project_dir/.env first" >&2; exit 1; }
 
 current_step="[1/6] validating configuration"
@@ -51,15 +51,14 @@ if ! grep -q '^PORT=' "$install_dir/.env"; then
   exit 1
 fi
 sed \
-  -e 's/@db:5432/@127.0.0.1:55432/' \
+  -e 's/@db:5432/@127.0.0.1:5433/' \
   -e 's/^PORT=.*/PORT=3100/' \
   "$install_dir/.env" > "$install_dir/.env.app"
 chmod 0600 "$install_dir/.env.app"
 chmod 0755 "$install_dir/deploy/podman/run-app.sh"
 
-current_step="[3/6] preparing isolated Podman resources"
+current_step="[3/6] preparing isolated Podman storage"
 echo "$current_step"
-podman network exists "$network" || podman network create "$network"
 podman volume exists "$volume" || podman volume create "$volume"
 podman pull docker.io/library/postgres:16-alpine
 podman pull docker.io/library/node:22-bookworm
@@ -85,7 +84,18 @@ if ! curl --silent --show-error --output /dev/null --connect-timeout 15 --max-ti
   false
 fi
 systemctl stop "$app_service" 2>/dev/null || true
-systemctl restart "$db_service"
+systemctl stop "$db_service" 2>/dev/null || true
+
+for port in 5433 3100; do
+  if ss -H -ltn | awk '{print $4}' | grep -Eq "(^|:)$port$"; then
+    echo "TCP port $port is already occupied by another process:" >&2
+    ss -ltnp | grep -E "(^|:)$port([[:space:]]|$)" >&2 || true
+    echo "Stop the manually started V2 process or change its port before deployment." >&2
+    false
+  fi
+done
+
+systemctl start "$db_service"
 
 db_healthy=false
 for ((attempt = 1; attempt <= 60; attempt++)); do
