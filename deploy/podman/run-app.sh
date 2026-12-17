@@ -3,8 +3,9 @@ set -euo pipefail
 
 exec /usr/bin/podman run \
   --name max-helpdesk-v2-app \
-  --network container:max-helpdesk-v2-db \
+  --network host \
   --env-file /opt/max-helpdesk-v2/.env.app \
+  --env HTTP_HOST=127.0.0.1 \
   --read-only \
   --tmpfs /tmp:rw,nosuid,nodev,size=128m \
   --cap-drop ALL \

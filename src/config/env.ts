@@ -7,6 +7,7 @@ const secretRegex = /^[A-Za-z0-9_-]{5,256}$/;
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
+    HTTP_HOST: z.string().min(1).default('0.0.0.0'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     LOG_DIR: z.string().optional(),

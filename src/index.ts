@@ -41,8 +41,8 @@ async function main(): Promise<void> {
       : undefined;
 
   const app = await buildApp({ prisma, log: logger, webhookCallback });
-  await app.listen({ host: '0.0.0.0', port: env.PORT });
-  logger.info({ event: 'http.started', port: env.PORT, mode: env.MAX_MODE }, 'http server started');
+  await app.listen({ host: env.HTTP_HOST, port: env.PORT });
+  logger.info({ event: 'http.started', host: env.HTTP_HOST, port: env.PORT, mode: env.MAX_MODE }, 'http server started');
 
   let shuttingDown = false;
 

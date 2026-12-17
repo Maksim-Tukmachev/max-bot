@@ -46,7 +46,14 @@ if ! grep -q '@db:5432' "$install_dir/.env"; then
   echo "DATABASE_URL must contain @db:5432" >&2
   exit 1
 fi
-sed 's/@db:5432/@127.0.0.1:5432/' "$install_dir/.env" > "$install_dir/.env.app"
+if ! grep -q '^PORT=' "$install_dir/.env"; then
+  echo "PORT must be configured in .env" >&2
+  exit 1
+fi
+sed \
+  -e 's/@db:5432/@127.0.0.1:55432/' \
+  -e 's/^PORT=.*/PORT=3100/' \
+  "$install_dir/.env" > "$install_dir/.env.app"
 chmod 0600 "$install_dir/.env.app"
 chmod 0755 "$install_dir/deploy/podman/run-app.sh"
 
@@ -72,6 +79,11 @@ systemctl enable "$db_service" "$app_service"
 
 current_step="[6/6] starting V2 database and bot"
 echo "$current_step"
+if ! curl --silent --show-error --output /dev/null --connect-timeout 15 --max-time 20 https://platform-api2.max.ru; then
+  echo "The server cannot connect to MAX API at platform-api2.max.ru:443." >&2
+  echo "Allow outbound TCP/443 to MAX API in the server or perimeter firewall." >&2
+  false
+fi
 systemctl stop "$app_service" 2>/dev/null || true
 systemctl restart "$db_service"
 
