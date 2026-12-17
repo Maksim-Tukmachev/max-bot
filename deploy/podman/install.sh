@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+current_step="initialization"
+trap 'rc=$?; echo >&2; echo "Deployment failed during: $current_step (line $LINENO, exit $rc)" >&2; echo "Legacy deployment was not changed." >&2; exit "$rc"' ERR
+
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   echo "Run as root: sudo ./deploy/podman/install.sh" >&2
   exit 1
@@ -19,6 +22,8 @@ command -v podman >/dev/null || { echo "podman is not installed" >&2; exit 1; }
 command -v rsync >/dev/null || { echo "rsync is not installed" >&2; exit 1; }
 [[ -f "$project_dir/.env" ]] || { echo "Create and fill $project_dir/.env first" >&2; exit 1; }
 
+current_step="[1/6] validating configuration"
+echo "$current_step"
 token=$(awk -F= '$1=="MAX_BOT_TOKEN"{sub(/^[^=]*=/,""); print; exit}' "$project_dir/.env")
 superadmin=$(awk -F= '$1=="SUPERADMIN_MAX_USER_ID"{sub(/^[^=]*=/,""); print; exit}' "$project_dir/.env")
 [[ -n "$token" ]] || { echo "MAX_BOT_TOKEN is empty" >&2; exit 1; }
@@ -28,6 +33,8 @@ echo "Installing isolated instance: $instance"
 echo "Legacy services, containers, files and database will not be changed."
 echo "If the legacy bot is still polling with the same MAX_BOT_TOKEN, stop it manually or use another token."
 
+current_step="[2/6] copying V2 application files"
+echo "$current_step"
 install -d -m 0750 "$install_dir"
 install -d -m 0770 -o 1000 -g 1000 "$install_dir/logs"
 rsync -a --delete \
@@ -35,17 +42,28 @@ rsync -a --delete \
   "$project_dir/" "$install_dir/"
 install -m 0600 "$project_dir/.env" "$install_dir/.env"
 
+current_step="[3/6] preparing isolated Podman resources"
+echo "$current_step"
 podman network exists "$network" || podman network create "$network"
 podman volume exists "$volume" || podman volume create "$volume"
 podman pull docker.io/library/postgres:16-alpine
 podman pull docker.io/library/node:22-bookworm
-podman build --pull=never --target production -t "$image" "$install_dir"
 
+current_step="[4/6] building application image"
+echo "$current_step"
+echo "Build uses the host network so npm can use the server DNS and proxy settings."
+podman build --network=host --pull=never --target production -t "$image" "$install_dir"
+
+current_step="[5/6] installing V2 systemd services"
+echo "$current_step"
 install -m 0644 "$install_dir/deploy/podman/max-helpdesk-v2-db.service" "/etc/systemd/system/$db_service"
 install -m 0644 "$install_dir/deploy/podman/max-helpdesk-v2-app.service" "/etc/systemd/system/$app_service"
 
 systemctl daemon-reload
 systemctl enable "$db_service" "$app_service"
+
+current_step="[6/6] starting V2 database and bot"
+echo "$current_step"
 systemctl restart "$db_service"
 systemctl restart "$app_service"
 

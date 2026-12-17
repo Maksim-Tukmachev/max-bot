@@ -96,7 +96,7 @@ sudo ./deploy/podman/install.sh
 2. создаёт сеть `max-helpdesk-v2-net`;
 3. создаёт volume `max-helpdesk-v2-pgdata`;
 4. скачивает PostgreSQL и Node.js;
-5. собирает локальный образ приложения;
+5. собирает локальный образ приложения через сеть хоста, чтобы использовать DNS и proxy-настройки сервера;
 6. устанавливает и включает systemd-службы;
 7. запускает PostgreSQL и бота.
 
@@ -178,6 +178,22 @@ curl -Iv --connect-timeout 10 https://platform-api2.max.ru
 ```
 
 Проверьте исходящий TCP/443, DNS, системное время и корректность `MAX_BOT_TOKEN`.
+
+### Сборка падает на `npm ci` с `Exit handler never called`
+
+Это сообщение npm обычно скрывает сетевой таймаут при обращении к registry. В актуальном Dockerfile `npm ci` автоматически повторяется до четырёх раз, а Podman build использует сеть хоста. Обновите ветку и повторно запустите установщик — операция идемпотентна:
+
+```bash
+cd /srv/max-helpdesk-v2-src
+git pull --ff-only origin codex/hospital-ticket-architecture
+sudo ./deploy/podman/install.sh
+```
+
+Если все попытки завершились ошибкой, проверьте registry с самого сервера:
+
+```bash
+curl -Iv --connect-timeout 15 https://registry.npmjs.org/
+```
 
 ### База недоступна
 
